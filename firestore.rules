@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Remplacer l'adresse par celle du compte Google autorisé, dans la console
+    // Firebase uniquement : ne pas publier son adresse dans ce fichier.
+    match /utilisateurs/{uid}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified
+        && request.auth.token.email == 'ADRESSE@gmail.com';
+    }
+  }
+}

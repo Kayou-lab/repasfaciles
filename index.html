@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Repas faciles</title>
+<style>
+:root { color-scheme: light dark; --fond: light-dark(#f6f7f4, #171a17); --carte: light-dark(#fff, #222622);
+  --texte: light-dark(#1d231d, #e8ece6); --doux: light-dark(#5c665c, #a3ada2); --trait: light-dark(#dde2da, #394039);
+  --vert: light-dark(#2c6e3f, #8fd0a0); --sur-vert: light-dark(#fff, #10210f); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--fond); color: var(--texte); font: 16px/1.45 system-ui, sans-serif; }
+main, header { max-width: 720px; margin: auto; padding: 12px 16px; }
+header { display: flex; justify-content: space-between; align-items: center; }
+h1 { font-size: 1.3rem; margin: 0; } h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+button, .bouton { font: inherit; min-height: 44px; padding: 8px 14px; border: 1px solid var(--trait); border-radius: 8px;
+  background: var(--carte); color: var(--texte); cursor: pointer; display: inline-block; }
+.principal, [aria-pressed=true] { background: var(--vert); color: var(--sur-vert); border-color: var(--vert); }
+.rang { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.semaine { justify-content: space-between; flex-wrap: nowrap; } .semaine strong { text-align: center; }
+.onglets button { flex: 1; }
+.repas { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 12px; margin: 10px 0; }
+summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: var(--doux); font-size: .9rem; }
+.etape { white-space: pre-line; margin: 8px 0; }
+.article { display: flex; gap: 12px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--trait); cursor: pointer; }
+.article input { width: 22px; height: 22px; accent-color: var(--vert); flex: none; }
+.article span:nth-child(2) { flex: 1; } .fait { opacity: .55; text-decoration: line-through; }
+#message { background: var(--carte); border-left: 4px solid var(--vert); padding: 10px 12px; }
+</style>
+</head>
+<body>
+<header><h1>Repas faciles</h1><button id="compte" hidden></button></header>
+<main>
+  <p id="message" role="status">Chargement…</p>
+  <div id="appli" hidden>
+    <div class="rang semaine"><button id="avant" aria-label="Semaine précédente">←</button><strong id="titre"></strong><button id="apres" aria-label="Semaine suivante">→</button></div>
+    <div class="rang onglets"><button id="voir-planning">Planning</button><button id="voir-courses">Courses</button></div>
+    <section id="planning"></section>
+    <section id="courses" hidden></section>
+    <h2>Mes recettes</h2>
+    <p class="doux" id="total"></p>
+    <label class="bouton">Ajouter des recettes (.json)<input type="file" id="fichiers" accept=".json" multiple hidden></label>
+  </div>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
+import { NB_REPAS, lundi, decaler, tirer, ingredients, courses, quantite } from "./planning.js";
+
+// Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
+const app = initializeApp({
+  apiKey: "AIzaSyCknB0pzmZrPVCewEkuOC31XJ2T49DhHiY",
+  authDomain: "repasfaciles-3f147.firebaseapp.com",
+  projectId: "repasfaciles-3f147",
+  storageBucket: "repasfaciles-3f147.firebasestorage.app",
+  messagingSenderId: "414262082126",
+  appId: "1:414262082126:web:960d6f3549be6e6532e11f",
+});
+const auth = getAuth(app);
+// Cache local : les cases cochées sans réseau sont envoyées au retour de la connexion.
+const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+
+const $ = id => document.getElementById(id);
+let uid = null, recettes = new Map(), semaines = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
+const charge = { recettes: false, semaines: false };
+const ouverts = new Set();
+
+function el(balise, props = {}, ...enfants) {
+  const e = Object.assign(document.createElement(balise), props);
+  e.append(...enfants);
+  return e;
+}
+function dire(texte) { $("message").textContent = texte; $("message").hidden = !texte; }
+function erreur(e) {
+  console.error(e);
+  dire(e.code === "permission-denied"
+    ? "Accès refusé : vérifie le compte utilisé et les règles Firestore."
+    : `Une erreur est survenue : ${e.message}`);
+}
+const reference = (...chemin) => doc(db, "utilisateurs", uid, ...chemin);
+const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine), donnees, options).catch(erreur);
+
+onAuthStateChanged(auth, utilisateur => {
+  arrets.forEach(arreter => arreter());
+  arrets = []; recettes = new Map(); semaines = {}; charge.recettes = charge.semaines = false;
+  uid = utilisateur?.uid ?? null;
+  $("appli").hidden = true;
+  $("compte").hidden = false;
+  $("compte").textContent = uid ? "Déconnexion" : "Se connecter";
+  $("compte").onclick = () => (uid ? signOut(auth) : signInWithPopup(auth, new GoogleAuthProvider())).catch(erreur);
+  if (!uid) return dire("Connecte-toi avec ton compte Google pour voir ton planning.");
+  dire("Chargement…");
+  const ecouter = (nom, recevoir) => arrets.push(onSnapshot(collection(db, "utilisateurs", uid, nom), s => {
+    recevoir(s.docs); charge[nom] = true;
+    if (charge.recettes && charge.semaines) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
+  }, erreur));
+  ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); });
+  ecouter("semaines", docs => { semaines = Object.fromEntries(docs.map(d => [d.id, d.data()])); });
+});
+
+function afficher() {
+  const debut = new Date(semaine + "T00:00:00Z");
+  $("titre").textContent = "Semaine du " + debut.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  $("total").textContent = `${recettes.size} recette(s) enregistrée(s)`;
+  for (const nom of ["planning", "courses"]) {
+    $(nom).hidden = onglet !== nom;
+    $("voir-" + nom).setAttribute("aria-pressed", onglet === nom);
+  }
+  const plan = semaines[semaine];
+  $("planning").replaceChildren(...affPlanning(plan));
+  $("courses").replaceChildren(...affCourses(plan));
+}
+
+function generer() {
+  const plan = semaines[semaine];
+  if (plan && !confirm("Remplacer tout le planning et la liste de courses de cette semaine ?")) return;
+  const ids = tirer(recettes, semaines, semaine, NB_REPAS);
+  if (!ids.length) return dire("Aucune recette disponible : ajoute des recettes ci-dessous.");
+  dire(ids.length < NB_REPAS ? `Seulement ${ids.length} recette(s) disponible(s) en respectant l'écart de 2 semaines.` : "");
+  ecrire({ repas: ids.map(id => ({ id, personnes: plan?.repas[0]?.personnes ?? 2 })), coches: {} });
+}
+function changer(index, modif) {
+  ecrire({ repas: semaines[semaine].repas.map((r, i) => (index === null || i === index ? { ...r, ...modif } : r)) }, { merge: true });
+}
+function remplacer(index) {
+  const [id] = tirer(recettes, semaines, semaine, 1, semaines[semaine].repas.map(r => r.id));
+  if (id) changer(index, { id }); else dire("Aucune autre recette disponible cette semaine.");
+}
+
+function affPlanning(plan) {
+  if (!plan) return [el("p", { textContent: "Rien de prévu cette semaine." }),
+    el("button", { className: "principal", textContent: `Choisir ${NB_REPAS} repas`, onclick: generer })];
+  const tous = [1, 2].map(n => el("button", { textContent: `${n} pers.`, onclick: () => changer(null, { personnes: n }) }));
+  return [
+    el("div", { className: "rang" }, "Tous les repas pour :", ...tous),
+    ...plan.repas.map((r, i) => {
+      const recette = recettes.get(r.id);
+      const details = el("details", { open: ouverts.has(r.id) }, el("summary", { textContent: recette?.nom ?? "Recette supprimée" }));
+      details.ontoggle = () => (details.open ? ouverts.add(r.id) : ouverts.delete(r.id));
+      if (recette) {
+        details.append(el("p", { className: "doux", textContent: recette.sous_titre ?? "" }),
+          el("ul", {}, ...ingredients(recette, r.personnes).map(x => el("li", { textContent: `${x.nom} : ${quantite(x)}` }))));
+        const etapes = recette.etapes.filter(Boolean);
+        details.append(...(etapes.length ? etapes : ["Étapes non fournies par HelloFresh."]).map((t, n) =>
+          el("p", { className: "etape", textContent: etapes.length ? `${n + 1}. ${t}` : t })));
+        details.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh" }));
+      }
+      const minutes = recette?.temps_total?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/);
+      const duree = minutes ? (minutes[1] ?? 0) * 60 + +(minutes[2] ?? 0) : 0;
+      const boutons = [1, 2].map(n => {
+        const b = el("button", { textContent: `${n} pers.`, onclick: () => changer(i, { personnes: n }) });
+        b.setAttribute("aria-pressed", r.personnes === n);
+        return b;
+      });
+      return el("div", { className: "repas" }, details, el("div", { className: "rang" }, ...boutons,
+        el("button", { textContent: "Remplacer", onclick: () => remplacer(i) }),
+        el("span", { className: "doux", textContent: duree ? `${duree} min` : "" })));
+    }),
+    el("button", { textContent: "Refaire toute la semaine", onclick: generer }),
+  ];
+}
+
+function affCourses(plan) {
+  if (!plan) return [el("p", { textContent: "Choisis d'abord les repas de la semaine." })];
+  const liste = courses(recettes, plan.repas);
+  const article = l => {
+    // La quantité cochée est retenue : si le besoin augmente, l'article se décoche.
+    const achete = plan.coches?.[l.cle];
+    const fait = achete != null && achete >= l.quantite;
+    const caseACocher = el("input", { type: "checkbox", checked: fait });
+    caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantite : null } }, { merge: true });
+    return el("label", { className: "article" + (fait ? " fait" : "") }, caseACocher,
+      el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantite(l) }));
+  };
+  return [el("h2", { textContent: "À acheter" }), ...liste.filter(l => l.fourni).map(article),
+    el("h2", { textContent: "À vérifier dans les placards" }), ...liste.filter(l => !l.fourni).map(article)];
+}
+
+$("avant").onclick = () => { semaine = decaler(semaine, -1); dire(""); afficher(); };
+$("apres").onclick = () => { semaine = decaler(semaine, 1); dire(""); afficher(); };
+$("voir-planning").onclick = () => { onglet = "planning"; afficher(); };
+$("voir-courses").onclick = () => { onglet = "courses"; afficher(); };
+$("fichiers").onchange = async evenement => {
+  const fichiers = [...evenement.target.files];
+  evenement.target.value = "";
+  let valides = 0;
+  try {
+    dire(`Envoi de ${fichiers.length} fichier(s)…`);
+    for (let i = 0; i < fichiers.length; i += 100) {
+      const lot = writeBatch(db);
+      for (const f of fichiers.slice(i, i + 100)) {
+        let r = null;
+        try { r = JSON.parse(await f.text()); } catch { /* compté comme ignoré */ }
+        if (!/^[0-9a-f]{24}$/.test(r?.id) || !r.nom || !r.portions || !r.etapes || !/^https:\/\/www\.hellofresh\.fr\//.test(r.url)) continue;
+        lot.set(reference("recettes", r.id), r);
+        valides++;
+      }
+      await lot.commit();
+    }
+    dire(`${valides} recette(s) envoyée(s), ${fichiers.length - valides} fichier(s) ignoré(s).`);
+  } catch (e) { erreur(e); }
+};
+</script>
+</body>
+</html>
