@@ -15,7 +15,7 @@ body { margin: 0; background: var(--fond); color: var(--texte); font: 16px/1.45 
 main, header { max-width: 720px; margin: auto; padding: 12px 16px; }
 header { display: flex; justify-content: space-between; align-items: center; }
 h1 { font-size: 1.3rem; margin: 0; } h2 { font-size: 1.1rem; margin: 24px 0 8px; }
-button, .bouton { font: inherit; min-height: 44px; padding: 8px 14px; border: 1px solid var(--trait); border-radius: 8px;
+button, select, .bouton { font: inherit; min-height: 44px; padding: 8px 14px; border: 1px solid var(--trait); border-radius: 8px;
   background: var(--carte); color: var(--texte); cursor: pointer; display: inline-block; }
 .principal, [aria-pressed=true] { background: var(--vert); color: var(--sur-vert); border-color: var(--vert); }
 .rang { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
@@ -51,7 +51,7 @@ summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: va
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-import { NB_REPAS, lundi, decaler, tirer, ingredients, courses, quantite } from "./planning.js";
+import { NB_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite } from "./planning.js";
 
 // Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
 const app = initializeApp({
@@ -67,8 +67,8 @@ const auth = getAuth(app);
 const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 
 const $ = id => document.getElementById(id);
-let uid = null, recettes = new Map(), semaines = {}, masques = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
-const PERSONNES = [1, 2, 4, 6];
+let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0, semaine = lundi(new Date()), onglet = "planning", arrets = [];
+const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
 
@@ -89,7 +89,7 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
-  arrets = []; recettes = new Map(); semaines = {}; masques = {};
+  arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0;
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -103,7 +103,10 @@ onAuthStateChanged(auth, utilisateur => {
     if (Object.values(charge).every(Boolean)) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
   }, erreur));
   ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); });
-  ecouter("reglages", docs => { masques = docs.find(d => d.id === "courses")?.data().masques ?? {}; });
+  ecouter("reglages", docs => {
+    masques = docs.find(d => d.id === "courses")?.data().masques ?? {};
+    tempsMax = docs.find(d => d.id === "planning")?.data().tempsMax ?? 0;
+  });
   ecouter("semaines", docs => { semaines = Object.fromEntries(docs.map(d => [d.id, d.data()])); });
 });
 
@@ -123,24 +126,33 @@ function afficher() {
 function generer() {
   const plan = semaines[semaine];
   if (plan && !confirm("Remplacer tout le planning et la liste de courses de cette semaine ?")) return;
-  const ids = tirer(recettes, semaines, semaine, NB_REPAS);
-  if (!ids.length) return dire("Aucune recette disponible : ajoute des recettes ci-dessous.");
-  dire(ids.length < NB_REPAS ? `Seulement ${ids.length} recette(s) disponible(s) en respectant l'écart de 2 semaines.` : "");
+  const ids = tirer(recettes, semaines, semaine, NB_REPAS, { tempsMax });
+  if (!ids.length) return dire(recettes.size ? "Aucune recette disponible avec ce temps maximum et l'écart de 2 semaines." : "Ajoute d'abord des recettes ci-dessous.");
+  dire(ids.length < NB_REPAS ? `Seulement ${ids.length} recette(s) disponible(s) avec ce temps maximum et l'écart de 2 semaines.` : "");
   ecrire({ repas: ids.map(id => ({ id, personnes: plan?.repas[0]?.personnes ?? 2 })), coches: {} });
 }
 function changer(index, modif) {
   ecrire({ repas: semaines[semaine].repas.map((r, i) => (index === null || i === index ? { ...r, ...modif } : r)) }, { merge: true });
 }
 function remplacer(index) {
-  const [id] = tirer(recettes, semaines, semaine, 1, semaines[semaine].repas.map(r => r.id));
-  if (id) changer(index, { id }); else dire("Aucune autre recette disponible cette semaine.");
+  const [id] = tirer(recettes, semaines, semaine, 1, { exclues: semaines[semaine].repas.map(r => r.id), tempsMax });
+  dire(id ? "" : "Aucune autre recette disponible avec ce temps maximum et l'écart de 2 semaines.");
+  if (id) changer(index, { id });
+}
+
+function choixTemps() {
+  const menu = el("select", {}, ...TEMPS.map(t => el("option", { value: t, textContent: t ? `${t} min` : "Sans limite" })));
+  menu.value = tempsMax;
+  menu.onchange = () => setDoc(reference("reglages", "planning"), { tempsMax: +menu.value }, { merge: true }).catch(erreur);
+  return el("label", { className: "rang" }, "Temps maximum pour les prochains tirages :", menu);
 }
 
 function affPlanning(plan) {
-  if (!plan) return [el("p", { textContent: "Rien de prévu cette semaine." }),
+  if (!plan) return [choixTemps(), el("p", { textContent: "Rien de prévu cette semaine." }),
     el("button", { className: "principal", textContent: `Choisir ${NB_REPAS} repas`, onclick: generer })];
   const tous = PERSONNES.map(n => el("button", { textContent: `${n} pers.`, onclick: () => changer(null, { personnes: n }) }));
   return [
+    choixTemps(),
     el("div", { className: "rang" }, "Tous les repas pour :", ...tous),
     ...plan.repas.map((r, i) => {
       const recette = recettes.get(r.id);
@@ -162,8 +174,7 @@ function affPlanning(plan) {
         });
         details.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh" }));
       }
-      const minutes = recette?.temps_total?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/);
-      const duree = minutes ? (minutes[1] ?? 0) * 60 + +(minutes[2] ?? 0) : 0;
+      const minutes = duree(recette);
       const boutons = PERSONNES.map(n => {
         const b = el("button", { textContent: `${n} pers.`, onclick: () => changer(i, { personnes: n }) });
         b.setAttribute("aria-pressed", r.personnes === n);
@@ -171,7 +182,7 @@ function affPlanning(plan) {
       });
       return el("div", { className: "repas" }, details, el("div", { className: "rang" }, ...boutons,
         el("button", { textContent: "Remplacer", onclick: () => remplacer(i) }),
-        el("span", { className: "doux", textContent: duree ? `${duree} min` : "" })));
+        el("span", { className: "doux", textContent: minutes ? `${minutes} min` : "" })));
     }),
     el("button", { textContent: "Refaire toute la semaine", onclick: generer }),
   ];

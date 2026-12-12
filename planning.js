@@ -15,17 +15,24 @@ export function decaler(semaine, nombre) {
   return d.toISOString().slice(0, 10);
 }
 
+// Temps total en minutes, ou 0 s'il n'est pas indiqué.
+export function duree(recette) {
+  const m = recette?.temps_total?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/);
+  return m ? (m[1] ?? 0) * 60 + +(m[2] ?? 0) : 0;
+}
+
 // Recettes possibles : ni dans la semaine (`exclues`), ni dans les 2 semaines avant ou après.
-function candidates(recettes, semaines, semaine, exclues) {
+function candidates(recettes, semaines, semaine, exclues, tempsMax) {
   const prises = new Set(exclues);
   for (let i = -ECART_SEMAINES; i <= ECART_SEMAINES; i++) {
     if (i) for (const r of semaines[decaler(semaine, i)]?.repas ?? []) prises.add(r.id);
   }
-  return [...recettes.values()].filter(r => !prises.has(r.id) && !/ en extra$/i.test(r.nom));
+  return [...recettes.values()].filter(r => !prises.has(r.id) && !/ en extra$/i.test(r.nom)
+    && (!tempsMax || (duree(r) && duree(r) <= tempsMax)));
 }
 
-export function tirer(recettes, semaines, semaine, nombre, exclues = []) {
-  const reste = candidates(recettes, semaines, semaine, exclues);
+export function tirer(recettes, semaines, semaine, nombre, { exclues = [], tempsMax = 0 } = {}) {
+  const reste = candidates(recettes, semaines, semaine, exclues, tempsMax);
   const choix = [];
   while (choix.length < nombre && reste.length) {
     choix.push(reste.splice(Math.floor(Math.random() * reste.length), 1)[0].id);
