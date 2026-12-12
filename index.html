@@ -28,8 +28,10 @@ summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: va
 .ligne { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--trait); padding: 2px 0; }
 .ligne > :first-child { flex: 1; } .ligne button { min-width: 44px; }
 .article { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
-.article input { width: 22px; height: 22px; accent-color: var(--vert); flex: none; }
-.article span:nth-child(2) { flex: 1; } .fait { opacity: .55; text-decoration: line-through; }
+.article input, .choix input { width: 22px; height: 22px; accent-color: var(--vert); flex: none; }
+.article span:nth-child(2) { flex: 1; } .choix { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.fait { opacity: .55; text-decoration: line-through; }
 #message { background: var(--carte); border-left: 4px solid var(--vert); padding: 10px 12px; }
 </style>
 </head>
@@ -71,6 +73,7 @@ let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0,
 const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
+const selection = new Set(); // articles supprimés cochés, sur cet appareil seulement
 
 function el(balise, props = {}, ...enfants) {
   const e = Object.assign(document.createElement(balise), props);
@@ -89,7 +92,7 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
-  arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0;
+  arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0; selection.clear();
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -188,14 +191,38 @@ function affPlanning(plan) {
   ];
 }
 
-// Masque un ingrédient toutes les semaines, quelle que soit son unité.
-const masquer = (nom, valeur) =>
-  setDoc(reference("reglages", "courses"), { masques: { [nom.toLowerCase()]: valeur ? nom : null } }, { merge: true }).catch(erreur);
-const retirer = (cle, valeur) => ecrire({ retires: { [cle]: valeur || null } }, { merge: true });
+const reafficher = nom =>
+  setDoc(reference("reglages", "courses"), { masques: { [nom.toLowerCase()]: null } }, { merge: true }).catch(erreur);
 
-function repliable(id, titre, lignes) {
+// Rétablit des articles supprimés ou, avec `masquer`, les masque toutes les semaines quelle que soit leur unité.
+function traiter(articles, masquer) {
+  const lot = writeBatch(db);
+  lot.set(reference("semaines", semaine), { retires: Object.fromEntries(articles.map(l => [l.cle, null])) }, { merge: true });
+  if (masquer) lot.set(reference("reglages", "courses"),
+    { masques: Object.fromEntries(articles.map(l => [l.nom.toLowerCase(), l.nom])) }, { merge: true });
+  selection.clear();
+  lot.commit().catch(erreur);
+}
+
+function affSupprimes(articles) {
+  const choisis = articles.filter(l => selection.has(l.cle));
+  const choix = (texte, checked, changer) => {
+    const c = el("input", { type: "checkbox", checked });
+    c.onchange = () => { changer(c.checked); afficher(); };
+    return el("label", { className: "choix" }, c, el("span", { textContent: texte }));
+  };
+  const cocher = (l, oui) => (oui ? selection.add(l.cle) : selection.delete(l.cle));
+  const action = (texte, masquer) => el("button", {
+    textContent: `${texte} (${choisis.length})`, disabled: !choisis.length, onclick: () => traiter(choisis, masquer) });
+  return repliable("retires", "Supprimés cette semaine", articles.map(l =>
+    el("div", { className: "ligne" }, choix(l.nom, selection.has(l.cle), oui => cocher(l, oui)))), [
+    choix("Tout sélectionner", choisis.length === articles.length, oui => articles.forEach(l => cocher(l, oui))),
+    el("div", { className: "rang" }, action("Toujours masquer", true), action("Rétablir", false))]);
+}
+
+function repliable(id, titre, lignes, entete = []) {
   if (!lignes.length) return [];
-  const d = el("details", { open: ouverts.has(id) }, el("summary", { textContent: `${titre} (${lignes.length})` }), ...lignes);
+  const d = el("details", { open: ouverts.has(id) }, el("summary", { textContent: `${titre} (${lignes.length})` }), ...entete, ...lignes);
   d.ontoggle = () => (d.open ? ouverts.add(id) : ouverts.delete(id));
   return [d];
 }
@@ -211,22 +238,20 @@ function affCourses(plan) {
     const fait = achete != null && achete >= l.quantite;
     const caseACocher = el("input", { type: "checkbox", checked: fait });
     caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantite : null } }, { merge: true });
-    const supprimer = el("button", { textContent: "✕", onclick: () => retirer(l.cle, true) });
+    const supprimer = el("button", { textContent: "✕", onclick: () => ecrire({ retires: { [l.cle]: true } }, { merge: true }) });
     supprimer.setAttribute("aria-label", `Supprimer ${l.nom}`);
     return el("div", { className: "ligne" }, el("label", { className: "article" + (fait ? " fait" : "") }, caseACocher,
       el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantite(l) })), supprimer);
   };
   return [el("h2", { textContent: "À acheter" }), ...liste.filter(l => l.fourni).map(article),
     el("h2", { textContent: "À vérifier dans les placards" }), ...liste.filter(l => !l.fourni).map(article),
-    ...repliable("retires", "Supprimés cette semaine", retires.map(l => el("div", { className: "ligne" }, el("span", { textContent: l.nom }),
-      el("button", { textContent: "Rétablir", onclick: () => retirer(l.cle, false) }),
-      el("button", { textContent: "Toujours masquer", onclick: () => { masquer(l.nom, true); retirer(l.cle, false); } })))),
+    ...affSupprimes(retires),
     ...repliable("masques", "Toujours masqués", Object.values(masques).filter(Boolean).sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
-      el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => masquer(nom, false) }))))];
+      el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => reafficher(nom) }))))];
 }
 
-$("avant").onclick = () => { semaine = decaler(semaine, -1); dire(""); afficher(); };
-$("apres").onclick = () => { semaine = decaler(semaine, 1); dire(""); afficher(); };
+$("avant").onclick = () => { semaine = decaler(semaine, -1); selection.clear(); dire(""); afficher(); };
+$("apres").onclick = () => { semaine = decaler(semaine, 1); selection.clear(); dire(""); afficher(); };
 $("voir-planning").onclick = () => { onglet = "planning"; afficher(); };
 $("voir-courses").onclick = () => { onglet = "courses"; afficher(); };
 $("fichiers").onchange = async evenement => {
