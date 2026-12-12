@@ -24,7 +24,9 @@ button, .bouton { font: inherit; min-height: 44px; padding: 8px 14px; border: 1p
 .repas { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 12px; margin: 10px 0; }
 summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: var(--doux); font-size: .9rem; }
 .etape { white-space: pre-line; margin: 8px 0; }
-.article { display: flex; gap: 12px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--trait); cursor: pointer; }
+.ligne { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--trait); padding: 2px 0; }
+.ligne > :first-child { flex: 1; } .ligne button { min-width: 44px; }
+.article { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
 .article input { width: 22px; height: 22px; accent-color: var(--vert); flex: none; }
 .article span:nth-child(2) { flex: 1; } .fait { opacity: .55; text-decoration: line-through; }
 #message { background: var(--carte); border-left: 4px solid var(--vert); padding: 10px 12px; }
@@ -64,8 +66,8 @@ const auth = getAuth(app);
 const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 
 const $ = id => document.getElementById(id);
-let uid = null, recettes = new Map(), semaines = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
-const charge = { recettes: false, semaines: false };
+let uid = null, recettes = new Map(), semaines = {}, masques = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
+const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
 
 function el(balise, props = {}, ...enfants) {
@@ -85,7 +87,8 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
-  arrets = []; recettes = new Map(); semaines = {}; charge.recettes = charge.semaines = false;
+  arrets = []; recettes = new Map(); semaines = {}; masques = {};
+  for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
   $("compte").hidden = false;
@@ -95,9 +98,10 @@ onAuthStateChanged(auth, utilisateur => {
   dire("Chargement…");
   const ecouter = (nom, recevoir) => arrets.push(onSnapshot(collection(db, "utilisateurs", uid, nom), s => {
     recevoir(s.docs); charge[nom] = true;
-    if (charge.recettes && charge.semaines) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
+    if (Object.values(charge).every(Boolean)) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
   }, erreur));
   ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); });
+  ecouter("reglages", docs => { masques = docs.find(d => d.id === "courses")?.data().masques ?? {}; });
   ecouter("semaines", docs => { semaines = Object.fromEntries(docs.map(d => [d.id, d.data()])); });
 });
 
@@ -163,20 +167,41 @@ function affPlanning(plan) {
   ];
 }
 
+// Masque un ingrédient toutes les semaines, quelle que soit son unité.
+const masquer = (nom, valeur) =>
+  setDoc(reference("reglages", "courses"), { masques: { [nom.toLowerCase()]: valeur ? nom : null } }, { merge: true }).catch(erreur);
+const retirer = (cle, valeur) => ecrire({ retires: { [cle]: valeur || null } }, { merge: true });
+
+function repliable(id, titre, lignes) {
+  if (!lignes.length) return [];
+  const d = el("details", { open: ouverts.has(id) }, el("summary", { textContent: `${titre} (${lignes.length})` }), ...lignes);
+  d.ontoggle = () => (d.open ? ouverts.add(id) : ouverts.delete(id));
+  return [d];
+}
+
 function affCourses(plan) {
   if (!plan) return [el("p", { textContent: "Choisis d'abord les repas de la semaine." })];
-  const liste = courses(recettes, plan.repas);
+  const visibles = courses(recettes, plan.repas).filter(l => !masques[l.nom.toLowerCase()]);
+  const liste = visibles.filter(l => !plan.retires?.[l.cle]);
+  const retires = visibles.filter(l => plan.retires?.[l.cle]);
   const article = l => {
     // La quantité cochée est retenue : si le besoin augmente, l'article se décoche.
     const achete = plan.coches?.[l.cle];
     const fait = achete != null && achete >= l.quantite;
     const caseACocher = el("input", { type: "checkbox", checked: fait });
     caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantite : null } }, { merge: true });
-    return el("label", { className: "article" + (fait ? " fait" : "") }, caseACocher,
-      el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantite(l) }));
+    const supprimer = el("button", { textContent: "✕", onclick: () => retirer(l.cle, true) });
+    supprimer.setAttribute("aria-label", `Supprimer ${l.nom}`);
+    return el("div", { className: "ligne" }, el("label", { className: "article" + (fait ? " fait" : "") }, caseACocher,
+      el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantite(l) })), supprimer);
   };
   return [el("h2", { textContent: "À acheter" }), ...liste.filter(l => l.fourni).map(article),
-    el("h2", { textContent: "À vérifier dans les placards" }), ...liste.filter(l => !l.fourni).map(article)];
+    el("h2", { textContent: "À vérifier dans les placards" }), ...liste.filter(l => !l.fourni).map(article),
+    ...repliable("retires", "Supprimés cette semaine", retires.map(l => el("div", { className: "ligne" }, el("span", { textContent: l.nom }),
+      el("button", { textContent: "Rétablir", onclick: () => retirer(l.cle, false) }),
+      el("button", { textContent: "Toujours masquer", onclick: () => { masquer(l.nom, true); retirer(l.cle, false); } })))),
+    ...repliable("masques", "Toujours masqués", Object.values(masques).filter(Boolean).sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
+      el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => masquer(nom, false) }))))];
 }
 
 $("avant").onclick = () => { semaine = decaler(semaine, -1); dire(""); afficher(); };
