@@ -51,7 +51,7 @@ python importer_hellofresh.py data/liens.txt
 
 La première commande affiche les recettes trouvées sans rien importer, ce qui permet de retirer les intrus (suggestions, publicités). La seconde crée un fichier JSON par recette dans `data/recettes/`, avec les ingrédients par nombre de personnes, les étapes, les allergènes et les temps.
 
-Le script attend 2 secondes entre deux pages. Relancé, il ne télécharge que les recettes manquantes.
+Le script attend 2 secondes entre deux pages. Relancé, il ne télécharge que les recettes manquantes ; l'option `--maj` les retélécharge toutes. Les photos des étapes ne sont pas copiées : la page les affiche depuis le site de HelloFresh.
 
 Les recettes restent la propriété de HelloFresh : le dossier `data/` est ignoré par git et ne doit pas être publié.
 

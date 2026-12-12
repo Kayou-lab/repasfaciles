@@ -23,7 +23,8 @@ button, .bouton { font: inherit; min-height: 44px; padding: 8px 14px; border: 1p
 .onglets button { flex: 1; }
 .repas { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 12px; margin: 10px 0; }
 summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: var(--doux); font-size: .9rem; }
-.etape { white-space: pre-line; margin: 8px 0; }
+.etape { white-space: pre-line; margin: 8px 0 20px; }
+.photo { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; margin-top: 12px; }
 .ligne { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--trait); padding: 2px 0; }
 .ligne > :first-child { flex: 1; } .ligne button { min-width: 44px; }
 .article { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
@@ -148,9 +149,17 @@ function affPlanning(plan) {
       if (recette) {
         details.append(el("p", { className: "doux", textContent: recette.sous_titre ?? "" }),
           el("ul", {}, ...ingredients(recette, r.personnes).map(x => el("li", { textContent: `${x.nom} : ${quantite(x)}` }))));
-        const etapes = recette.etapes.filter(Boolean);
-        details.append(...(etapes.length ? etapes : ["Étapes non fournies par HelloFresh."]).map((t, n) =>
-          el("p", { className: "etape", textContent: etapes.length ? `${n + 1}. ${t}` : t })));
+        const etapes = recette.etapes.map((texte, n) => ({ texte, image: recette.images_etapes?.[n] })).filter(e => e.texte);
+        if (!etapes.length) details.append(el("p", { className: "etape", textContent: "Étapes non fournies par HelloFresh." }));
+        etapes.forEach(({ texte, image }, n) => {
+          // Chargée seulement à l'ouverture de la recette ; retirée si HelloFresh ne la fournit plus.
+          if (image?.startsWith("https://img.hellofresh.com/")) {
+            const photo = el("img", { className: "photo", loading: "lazy", alt: "", onerror: () => photo.remove() });
+            photo.src = image;
+            details.append(photo);
+          }
+          details.append(el("p", { className: "etape", textContent: `${n + 1}. ${texte}` }));
+        });
         details.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh" }));
       }
       const minutes = recette?.temps_total?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/);

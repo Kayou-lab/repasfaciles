@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 LIEN = re.compile(r"/recipes/([a-z0-9-]+-)?([0-9a-f]{24})(?![0-9a-z])")
+IMAGES = "https://img.hellofresh.com/f_auto,fl_lossy,q_auto,w_640/hellofresh_s3"
 DONNEES = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
 
 
@@ -43,6 +44,12 @@ def arrondir(quantite):
 
 def noms(elements):
     return [e["name"].strip() for e in elements or []]
+
+
+def image(etape):
+    """Adresse de la première image de l'étape, ou None."""
+    chemin = next((i.get("path") for i in etape.get("images") or []), None)
+    return IMAGES + chemin if chemin else None
 
 
 def extraire_recette(page, url):
@@ -80,6 +87,7 @@ def extraire_recette(page, url):
                 for y in r["yields"]
             },
             "etapes": [en_texte(e.get("instructionsHTML")) for e in r["steps"]],
+            "images_etapes": [image(e) for e in r["steps"]],
         }
     except (KeyError, TypeError) as e:
         raise ValueError(f"format de page inattendu ({e!r})") from e
@@ -96,6 +104,7 @@ def main():
     p.add_argument("fichiers", nargs="+", type=Path, help="listes de liens ou pages enregistrées")
     p.add_argument("--sortie", type=Path, default=Path(__file__).parent / "data" / "recettes")
     p.add_argument("--pause", type=float, default=2, help="secondes entre deux pages (défaut : 2)")
+    p.add_argument("--maj", action="store_true", help="retélécharge aussi les recettes déjà présentes")
     p.add_argument("--apercu", action="store_true", help="affiche les liens trouvés sans rien importer")
     args = p.parse_args()
 
@@ -114,7 +123,7 @@ def main():
     importees = deja = echecs = 0
     for ident, url in liens.items():
         cible = args.sortie / f"{ident}.json"
-        if cible.exists():
+        if cible.exists() and not args.maj:
             deja += 1
             continue
         if importees or echecs:

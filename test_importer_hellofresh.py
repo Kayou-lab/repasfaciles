@@ -22,14 +22,16 @@ class TestImport(unittest.TestCase):
             "id": f"{ID}-fr-FR", "name": "Riz ", "totalTime": "PT30M", "prepTime": "PT40M",
             "ingredients": [{"id": "a", "name": "Piment ", "shipped": True}],
             "yields": [{"yields": 2, "ingredients": [{"id": "a", "amount": 0.33000001311302185, "unit": "pièce(s)"}]}],
-            "steps": [{"instructionsHTML": "<p>Cuire</p>"}],
+            "steps": [{"instructionsHTML": "<p>Cuire</p>", "images": [{"path": "/x/step-1.jpg"}]}, {"instructionsHTML": "Servir"}],
         }
         donnees = {"props": {"pageProps": {"ssrPayload": {"recipe": recette}}}}
         page = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(donnees)}</script>'
         r = extraire_recette(page, "url")
         self.assertEqual((r["id"], r["nom"], r["temps_total"]), (ID, "Riz", "PT40M"))
         self.assertEqual(r["portions"]["2"][0]["quantite"], 0.33)
-        self.assertEqual(r["etapes"], ["Cuire"])
+        self.assertEqual(r["etapes"], ["Cuire", "Servir"])
+        self.assertTrue(r["images_etapes"][0].endswith("/hellofresh_s3/x/step-1.jpg"))
+        self.assertIsNone(r["images_etapes"][1])
 
     def test_page_sans_recette(self):
         with self.assertRaises(ValueError):
