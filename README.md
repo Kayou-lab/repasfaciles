@@ -8,7 +8,7 @@ Application qui planifie les repas d'une semaine à l'autre en piochant dans des
 
 - 6 repas tirés au sort par semaine, sans reprendre une recette des 2 semaines précédentes ou suivantes, avec un temps de réalisation maximum au choix.
 - Quantités pour 1, 2, 4 ou 6 personnes, réglables repas par repas, et remplacement d'un plat en un clic.
-- Liste de courses additionnée et à cocher, avec les produits de base à part. Un article peut être supprimé pour la semaine ou masqué définitivement.
+- Liste de courses à cocher, avec une seule ligne par ingrédient, avec les produits de base à part. Un article peut être supprimé pour la semaine ou masqué définitivement.
 - Synchronisation entre ordinateur et téléphone avec Firebase.
 
 ## Installer l'application

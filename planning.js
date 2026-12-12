@@ -47,25 +47,54 @@ export function ingredients(recette, personnes) {
   return liste.map(i => ({ ...i, quantite: (i.quantite * personnes) / base }));
 }
 
+// Noms différents d'un même produit chez HelloFresh. N'ajouter que de vrais équivalents.
+const SYNONYMES = {
+  "(mini) concombre": "Concombre",
+  "bouillon cube légumes": "Cube de bouillon de légumes",
+  "bouillon cube volaille": "Cube de bouillon de volaille",
+  "mélange d'épices africaines": "Épices africaines",
+  "pain de campagne tranché": "Pain de campagne",
+  "tofu nature": "Tofu",
+  "vinaigre balsamique blanc / riz": "Vinaigre balsamique blanc ou de riz",
+  "épices à l'italienne": "Épices italiennes",
+};
+export const nomCourant = nom => SYNONYMES[nom.toLowerCase().replace("’", "'")] ?? nom;
+
+// Une ligne par ingrédient. Seules les cuillères sont converties (1 cs = 3 cc) : les autres
+// unités restent côte à côte, car le poids d'un sachet ou d'un pot n'est pas connu.
 export function courses(recettes, repas) {
-  const total = new Map();
+  const lignes = new Map();
   for (const { id, personnes } of repas) {
     const recette = recettes.get(id);
     if (!recette) continue;
     for (const i of ingredients(recette, personnes)) {
-      const cle = `${i.nom.toLowerCase()}|${i.unite ?? ""}`;
-      const ligne = total.get(cle) ?? { cle, nom: i.nom, unite: i.unite, quantite: 0, fourni: false };
-      ligne.quantite += i.quantite ?? 0;
+      const nom = nomCourant(i.nom), cle = nom.toLowerCase();
+      const ligne = lignes.get(cle) ?? { cle, nom, fourni: false, note: "", totaux: new Map() };
+      lignes.set(cle, ligne);
       ligne.fourni ||= !!i.fourni;
-      total.set(cle, ligne);
+      if (!i.quantite) { ligne.note ||= i.unite ?? ""; continue; }
+      const [unite, facteur] = i.unite === "cs" ? ["cc", 3] : [i.unite ?? "", 1];
+      ligne.totaux.set(unite, (ligne.totaux.get(unite) ?? 0) + i.quantite * facteur);
     }
   }
-  for (const l of total.values()) {
-    l.quantite = Math.round(l.quantite * 100) / 100;
-    // On n'achète pas 0,66 pièce : arrondi au-dessus, une fois le total fait.
-    if (l.fourni && l.unite?.endsWith("(s)")) l.quantite = Math.ceil(l.quantite);
-  }
-  return [...total.values()].sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+  return [...lignes.values()].map(({ totaux, ...ligne }) => ({
+    ...ligne,
+    quantites: [...totaux].map(([unite, total]) => {
+      const quantite = Math.round(total * 100) / 100;
+      // On n'achète pas 0,66 pièce : arrondi au-dessus, une fois le total fait.
+      return { unite, quantite: ligne.fourni && unite.endsWith("(s)") ? Math.ceil(quantite) : quantite };
+    }),
+  })).sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+}
+
+// Texte d'une ligne de courses, par exemple « 150 g + 1 pot » ou « 1 cs + 2 cc ».
+export function quantites({ quantites, note }) {
+  const parts = quantites.flatMap(q => {
+    if (q.unite !== "cc" || q.quantite < 3) return [q];
+    const cs = Math.floor(q.quantite / 3);
+    return [{ unite: "cs", quantite: cs }, { unite: "cc", quantite: Math.round((q.quantite - 3 * cs) * 100) / 100 }].filter(x => x.quantite);
+  });
+  return parts.map(quantite).join(" + ") || note;
 }
 
 export function quantite({ quantite, unite }) {

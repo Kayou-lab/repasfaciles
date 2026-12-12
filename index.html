@@ -53,7 +53,7 @@ button:disabled { opacity: .5; cursor: default; }
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-import { NB_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite } from "./planning.js";
+import { NB_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant } from "./planning.js";
 
 // Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
 const app = initializeApp({
@@ -191,8 +191,10 @@ function affPlanning(plan) {
   ];
 }
 
-const reafficher = nom =>
-  setDoc(reference("reglages", "courses"), { masques: { [nom.toLowerCase()]: null } }, { merge: true }).catch(erreur);
+// Les articles masqués avant le regroupement des noms proches restent reconnus.
+const nomsMasques = () => [...new Set(Object.values(masques).filter(Boolean).map(nomCourant))];
+const reafficher = nom => setDoc(reference("reglages", "courses"), { masques: Object.fromEntries(
+  Object.entries(masques).filter(([, n]) => n && nomCourant(n) === nom).map(([cle]) => [cle, null])) }, { merge: true }).catch(erreur);
 
 // Rétablit des articles supprimés ou, avec `masquer`, les masque toutes les semaines quelle que soit leur unité.
 function traiter(articles, masquer) {
@@ -229,24 +231,26 @@ function repliable(id, titre, lignes, entete = []) {
 
 function affCourses(plan) {
   if (!plan) return [el("p", { textContent: "Choisis d'abord les repas de la semaine." })];
-  const visibles = courses(recettes, plan.repas).filter(l => !masques[l.nom.toLowerCase()]);
+  const caches = new Set(nomsMasques().map(n => n.toLowerCase()));
+  const visibles = courses(recettes, plan.repas).filter(l => !caches.has(l.cle));
   const liste = visibles.filter(l => !plan.retires?.[l.cle]);
   const retires = visibles.filter(l => plan.retires?.[l.cle]);
   const article = l => {
-    // La quantité cochée est retenue : si le besoin augmente, l'article se décoche.
+    // Les quantités cochées sont retenues : si le besoin augmente, l'article se décoche.
     const achete = plan.coches?.[l.cle];
-    const fait = achete != null && achete >= l.quantite;
+    const fait = Array.isArray(achete)
+      && l.quantites.every(q => achete.find(a => a.unite === q.unite)?.quantite >= q.quantite);
     const caseACocher = el("input", { type: "checkbox", checked: fait });
-    caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantite : null } }, { merge: true });
+    caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantites : null } }, { merge: true });
     const supprimer = el("button", { textContent: "✕", onclick: () => ecrire({ retires: { [l.cle]: true } }, { merge: true }) });
     supprimer.setAttribute("aria-label", `Supprimer ${l.nom}`);
     return el("div", { className: "ligne" }, el("label", { className: "article" + (fait ? " fait" : "") }, caseACocher,
-      el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantite(l) })), supprimer);
+      el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantites(l) })), supprimer);
   };
   return [el("h2", { textContent: "À acheter" }), ...liste.filter(l => l.fourni).map(article),
     el("h2", { textContent: "À vérifier dans les placards" }), ...liste.filter(l => !l.fourni).map(article),
     ...affSupprimes(retires),
-    ...repliable("masques", "Toujours masqués", Object.values(masques).filter(Boolean).sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
+    ...repliable("masques", "Toujours masqués", nomsMasques().sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
       el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => reafficher(nom) }))))];
 }
 
