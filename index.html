@@ -67,6 +67,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 
 const $ = id => document.getElementById(id);
 let uid = null, recettes = new Map(), semaines = {}, masques = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
+const PERSONNES = [1, 2, 4, 6];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
 
@@ -137,7 +138,7 @@ function remplacer(index) {
 function affPlanning(plan) {
   if (!plan) return [el("p", { textContent: "Rien de prévu cette semaine." }),
     el("button", { className: "principal", textContent: `Choisir ${NB_REPAS} repas`, onclick: generer })];
-  const tous = [1, 2].map(n => el("button", { textContent: `${n} pers.`, onclick: () => changer(null, { personnes: n }) }));
+  const tous = PERSONNES.map(n => el("button", { textContent: `${n} pers.`, onclick: () => changer(null, { personnes: n }) }));
   return [
     el("div", { className: "rang" }, "Tous les repas pour :", ...tous),
     ...plan.repas.map((r, i) => {
@@ -154,7 +155,7 @@ function affPlanning(plan) {
       }
       const minutes = recette?.temps_total?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/);
       const duree = minutes ? (minutes[1] ?? 0) * 60 + +(minutes[2] ?? 0) : 0;
-      const boutons = [1, 2].map(n => {
+      const boutons = PERSONNES.map(n => {
         const b = el("button", { textContent: `${n} pers.`, onclick: () => changer(i, { personnes: n }) });
         b.setAttribute("aria-pressed", r.personnes === n);
         return b;
