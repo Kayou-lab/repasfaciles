@@ -376,7 +376,7 @@ function affPlanning(plan) {
   const communes = plan.repas.every(r => r.personnes === plan.repas[0]?.personnes) ? plan.repas[0]?.personnes : null;
   return [
     el("div", { className: "carte reglages" }, choixTemps(),
-      el("span", { className: "champ" }, "👥 Tous les repas", segments(PERSONNES, communes, n => changer(null, { personnes: n })))),
+      el("span", { className: "champ" }, "👥 Nombre de personnes", segments(PERSONNES, communes, n => changer(null, { personnes: n })))),
     choixEtiquettes(),
     ...plan.repas.map((r, i) => {
       const recette = recettes.get(r.id);
