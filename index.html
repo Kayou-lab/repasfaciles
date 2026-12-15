@@ -32,6 +32,11 @@ summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: va
 .article span:nth-child(2) { flex: 1; } .choix { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
 .fait { opacity: .55; text-decoration: line-through; }
+#frigo-saisie { font: inherit; min-height: 44px; padding: 8px 12px; border: 1px solid var(--trait); border-radius: 8px;
+  background: var(--carte); color: var(--texte); flex: 1; min-width: 0; }
+.etiquette { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 12px; border: 1px solid var(--trait);
+  border-radius: 999px; background: var(--carte); } .etiquette button { border: 0; min-height: 36px; min-width: 36px; padding: 0; }
+.manque { color: light-dark(#a3361f, #f0a08c); }
 #message { background: var(--carte); border-left: 4px solid var(--vert); padding: 10px 12px; }
 </style>
 </head>
@@ -41,9 +46,20 @@ button:disabled { opacity: .5; cursor: default; }
   <p id="message" role="status">Chargement…</p>
   <div id="appli" hidden>
     <div class="rang semaine"><button id="avant" aria-label="Semaine précédente">←</button><strong id="titre"></strong><button id="apres" aria-label="Semaine suivante">→</button></div>
-    <div class="rang onglets"><button id="voir-planning">Planning</button><button id="voir-courses">Courses</button></div>
+    <div class="rang onglets"><button id="voir-planning">Planning</button><button id="voir-courses">Courses</button><button id="voir-frigo">Dans mon frigo</button></div>
     <section id="planning"></section>
     <section id="courses" hidden></section>
+    <section id="frigo" hidden>
+      <form class="rang" id="frigo-ajout">
+        <input id="frigo-saisie" list="frigo-connus" placeholder="Un ingrédient, par exemple poulet" autocomplete="off" aria-label="Ingrédient à ajouter">
+        <button class="principal">Ajouter</button>
+      </form>
+      <datalist id="frigo-connus"></datalist>
+      <div class="rang" id="frigo-liste"></div>
+      <label class="rang">Nombre de recettes :
+        <select id="frigo-nombre"><option>1</option><option>3</option><option>5</option><option>10</option></select></label>
+      <div id="frigo-resultats"></div>
+    </section>
     <h2>Mes recettes</h2>
     <p class="doux" id="total"></p>
     <label class="bouton">Ajouter des recettes (.json)<input type="file" id="fichiers" accept=".json" multiple hidden></label>
@@ -53,7 +69,7 @@ button:disabled { opacity: .5; cursor: default; }
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-import { NB_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant } from "./planning.js";
+import { NB_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo } from "./planning.js";
 
 // Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
 const app = initializeApp({
@@ -70,6 +86,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 
 const $ = id => document.getElementById(id);
 let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0, semaine = lundi(new Date()), onglet = "planning", arrets = [];
+let frigo = { ingredients: [], nombre: 3 }, connus = null;
 const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
@@ -93,6 +110,7 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
   arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0; selection.clear();
+  frigo = { ingredients: [], nombre: 3 }; connus = null;
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -105,10 +123,11 @@ onAuthStateChanged(auth, utilisateur => {
     recevoir(s.docs); charge[nom] = true;
     if (Object.values(charge).every(Boolean)) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
   }, erreur));
-  ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); });
+  ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); connus = null; });
   ecouter("reglages", docs => {
     masques = docs.find(d => d.id === "courses")?.data().masques ?? {};
     tempsMax = docs.find(d => d.id === "planning")?.data().tempsMax ?? 0;
+    frigo = { ingredients: [], nombre: 3, ...docs.find(d => d.id === "frigo")?.data() };
   });
   ecouter("semaines", docs => { semaines = Object.fromEntries(docs.map(d => [d.id, d.data()])); });
 });
@@ -117,13 +136,14 @@ function afficher() {
   const debut = new Date(semaine + "T00:00:00Z");
   $("titre").textContent = "Semaine du " + debut.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   $("total").textContent = `${recettes.size} recette(s) enregistrée(s)`;
-  for (const nom of ["planning", "courses"]) {
+  for (const nom of ["planning", "courses", "frigo"]) {
     $(nom).hidden = onglet !== nom;
     $("voir-" + nom).setAttribute("aria-pressed", onglet === nom);
   }
   const plan = semaines[semaine];
   $("planning").replaceChildren(...affPlanning(plan));
   $("courses").replaceChildren(...affCourses(plan));
+  if (onglet === "frigo") affFrigo(plan);
 }
 
 function generer() {
@@ -150,6 +170,28 @@ function choixTemps() {
   return el("label", { className: "rang" }, "Temps maximum pour les prochains tirages :", menu);
 }
 
+// Recette repliable : ingrédients, étapes et photos. `cle` retient son ouverture entre deux affichages.
+function detailsRecette(cle, recette, personnes) {
+  const details = el("details", { open: ouverts.has(cle) }, el("summary", { textContent: recette?.nom ?? "Recette supprimée" }));
+  details.ontoggle = () => (details.open ? ouverts.add(cle) : ouverts.delete(cle));
+  if (!recette) return details;
+  details.append(el("p", { className: "doux", textContent: recette.sous_titre ?? "" }),
+    el("ul", {}, ...ingredients(recette, personnes).map(x => el("li", { textContent: `${x.nom} : ${quantite(x)}` }))));
+  const etapes = recette.etapes.map((texte, n) => ({ texte, image: recette.images_etapes?.[n] })).filter(e => e.texte);
+  if (!etapes.length) details.append(el("p", { className: "etape", textContent: "Étapes non fournies par HelloFresh." }));
+  etapes.forEach(({ texte, image }, n) => {
+    // Chargée seulement à l'ouverture de la recette ; retirée si HelloFresh ne la fournit plus.
+    if (image?.startsWith("https://img.hellofresh.com/")) {
+      const photo = el("img", { className: "photo", loading: "lazy", alt: "", onerror: () => photo.remove() });
+      photo.src = image;
+      details.append(photo);
+    }
+    details.append(el("p", { className: "etape", textContent: `${n + 1}. ${texte}` }));
+  });
+  details.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh" }));
+  return details;
+}
+
 function affPlanning(plan) {
   if (!plan) return [choixTemps(), el("p", { textContent: "Rien de prévu cette semaine." }),
     el("button", { className: "principal", textContent: `Choisir ${NB_REPAS} repas`, onclick: generer })];
@@ -159,24 +201,7 @@ function affPlanning(plan) {
     el("div", { className: "rang" }, "Tous les repas pour :", ...tous),
     ...plan.repas.map((r, i) => {
       const recette = recettes.get(r.id);
-      const details = el("details", { open: ouverts.has(r.id) }, el("summary", { textContent: recette?.nom ?? "Recette supprimée" }));
-      details.ontoggle = () => (details.open ? ouverts.add(r.id) : ouverts.delete(r.id));
-      if (recette) {
-        details.append(el("p", { className: "doux", textContent: recette.sous_titre ?? "" }),
-          el("ul", {}, ...ingredients(recette, r.personnes).map(x => el("li", { textContent: `${x.nom} : ${quantite(x)}` }))));
-        const etapes = recette.etapes.map((texte, n) => ({ texte, image: recette.images_etapes?.[n] })).filter(e => e.texte);
-        if (!etapes.length) details.append(el("p", { className: "etape", textContent: "Étapes non fournies par HelloFresh." }));
-        etapes.forEach(({ texte, image }, n) => {
-          // Chargée seulement à l'ouverture de la recette ; retirée si HelloFresh ne la fournit plus.
-          if (image?.startsWith("https://img.hellofresh.com/")) {
-            const photo = el("img", { className: "photo", loading: "lazy", alt: "", onerror: () => photo.remove() });
-            photo.src = image;
-            details.append(photo);
-          }
-          details.append(el("p", { className: "etape", textContent: `${n + 1}. ${texte}` }));
-        });
-        details.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh" }));
-      }
+      const details = detailsRecette(r.id, recette, r.personnes);
       const minutes = duree(recette);
       const boutons = PERSONNES.map(n => {
         const b = el("button", { textContent: `${n} pers.`, onclick: () => changer(i, { personnes: n }) });
@@ -254,6 +279,61 @@ function affCourses(plan) {
       el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => reafficher(nom) }))))];
 }
 
+const ecrireFrigo = modif => setDoc(reference("reglages", "frigo"), modif, { merge: true }).catch(erreur);
+
+// Ajoute la recette à la semaine affichée, à la place d'un repas ou en plus s'il en manque.
+function ajouterAuPlanning(id, choix) {
+  const plan = semaines[semaine];
+  if (choix !== "ajout") return changer(+choix, { id });
+  const repas = [...(plan?.repas ?? []), { id, personnes: plan?.repas[0]?.personnes ?? 2 }];
+  ecrire(plan ? { repas } : { repas, coches: {} }, { merge: true });
+}
+
+function affFrigo(plan) {
+  if (!connus) {
+    connus = ingredientsConnus(recettes);
+    $("frigo-connus").replaceChildren(...connus.map(nom => el("option", { value: nom })));
+  }
+  $("frigo-nombre").value = frigo.nombre;
+  $("frigo-liste").replaceChildren(...frigo.ingredients.map(nom => {
+    const retirer = el("button", { textContent: "✕", onclick: () => ecrireFrigo({ ingredients: frigo.ingredients.filter(n => n !== nom) }) });
+    retirer.setAttribute("aria-label", `Retirer ${nom}`);
+    return el("span", { className: "etiquette" }, nom, retirer);
+  }));
+  if (!frigo.ingredients.length) return $("frigo-resultats").replaceChildren(
+    el("p", { className: "doux", textContent: "Ajoute les ingrédients que tu as sous la main pour voir les recettes qui les utilisent." }));
+  const trouvees = recettesDuFrigo(recettes, frigo.ingredients, frigo.nombre);
+  if (!trouvees.length) return $("frigo-resultats").replaceChildren(el("p", { textContent: "Aucune recette n'utilise ces ingrédients." }));
+  const prevus = plan?.repas ?? [];
+  $("frigo-resultats").replaceChildren(...trouvees.map(({ recette, presents, manquants }) => {
+    const carte = el("div", { className: "repas" }, detailsRecette("frigo:" + recette.id, recette, prevus[0]?.personnes ?? 2),
+      el("p", { textContent: `✔ Tu as : ${presents.join(", ")}` }),
+      el("p", { className: manquants.length ? "manque" : "doux",
+        textContent: manquants.length ? `✘ Il manque : ${manquants.join(", ")}` : "Rien ne manque, hors produits de base." }));
+    const minutes = duree(recette);
+    if (prevus.some(r => r.id === recette.id)) {
+      carte.append(el("p", { className: "doux", textContent: "Déjà au planning de cette semaine." + (minutes ? ` · ${minutes} min` : "") }));
+      return carte;
+    }
+    const menu = el("select", { ariaLabel: "Où l'ajouter" },
+      ...(prevus.length < NB_REPAS ? [el("option", { value: "ajout", textContent: "En plus des repas prévus" })] : []),
+      ...prevus.map((r, i) => el("option", { value: i, textContent: `À la place de : ${recettes.get(r.id)?.nom ?? "recette supprimée"}` })));
+    carte.append(el("div", { className: "rang" }, menu,
+      el("button", { textContent: "Ajouter au planning", onclick: () => { ajouterAuPlanning(recette.id, menu.value); dire(`« ${recette.nom} » ajoutée au planning de la semaine.`); } }),
+      el("span", { className: "doux", textContent: minutes ? `${minutes} min` : "" })));
+    return carte;
+  }));
+}
+
+$("frigo-ajout").onsubmit = evenement => {
+  evenement.preventDefault();
+  const nom = $("frigo-saisie").value.trim();
+  $("frigo-saisie").value = "";
+  if (nom && !frigo.ingredients.some(n => n.toLowerCase() === nom.toLowerCase()))
+    ecrireFrigo({ ingredients: [...frigo.ingredients, nom] });
+};
+$("frigo-nombre").onchange = () => ecrireFrigo({ nombre: +$("frigo-nombre").value });
+$("voir-frigo").onclick = () => { onglet = "frigo"; afficher(); };
 $("avant").onclick = () => { semaine = decaler(semaine, -1); selection.clear(); dire(""); afficher(); };
 $("apres").onclick = () => { semaine = decaler(semaine, 1); selection.clear(); dire(""); afficher(); };
 $("voir-planning").onclick = () => { onglet = "planning"; afficher(); };

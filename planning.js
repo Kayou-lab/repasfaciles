@@ -87,6 +87,62 @@ export function courses(recettes, repas) {
   })).sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
 }
 
+// Mots d'un nom sans accents, majuscules ni pluriel : « Tomates cerises » donne ["tomate", "cerise"].
+export function mots(texte) {
+  return texte.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/œ/g, "oe")
+    .split(/[^a-z0-9]+/).filter(Boolean).map(m => (m.length > 3 ? m.replace(/(s|x)$/, "") : m));
+}
+
+// Ingrédients qui contiennent le mot cherché sans être ce produit : « riz » n'est pas « Vinaigre de riz ».
+// N'ajouter que des cas constatés. Clé : ce qui est saisi ; valeurs : mots à trouver dans l'ingrédient.
+const FAUX_AMIS = {
+  riz: ["vinaigre", "chou fleur"],
+  tomate: ["concentré"],
+  poulet: ["bouillon"],
+  boeuf: ["bouillon"],
+  légume: ["bouillon"],
+};
+const fauxAmis = new Map(Object.entries(FAUX_AMIS).map(([cle, liste]) => [mots(cle).join(" "), liste.map(mots)]));
+const contient = (cherches, motsIngredient) => cherches.length > 0 && cherches.every(m => motsIngredient.includes(m));
+
+// Un ingrédient du frigo correspond si tous ses mots sont dans le nom : « poulet » → « Filet de poulet ».
+export const correspond = (motsFrigo, motsIngredient) => contient(motsFrigo, motsIngredient)
+  && !(fauxAmis.get(motsFrigo.join(" ")) ?? []).some(exception => contient(exception, motsIngredient));
+
+export function ingredientsConnus(recettes) {
+  const noms = new Map();
+  for (const r of recettes.values()) for (const i of Object.values(r.portions)[0] ?? []) {
+    const nom = nomCourant(i.nom.trim());
+    noms.set(nom.toLowerCase(), nom);
+  }
+  return [...noms.values()].sort((a, b) => a.localeCompare(b, "fr"));
+}
+
+// Recettes classées par nombre d'ingrédients du frigo utilisés, puis par nombre d'ingrédients
+// fournis manquants. Les produits de base (non fournis par HelloFresh) ne comptent pas comme manquants.
+export function recettesDuFrigo(recettes, frigo, nombre) {
+  const cherches = frigo.map(f => ({ nom: f, mots: mots(f) })).filter(f => f.mots.length);
+  if (!cherches.length) return [];
+  const resultats = [];
+  for (const r of recettes.values()) {
+    if (/ en extra$/i.test(r.nom)) continue;
+    const presents = [], manquants = [], utilises = new Set();
+    for (const i of Object.values(r.portions)[0] ?? []) {
+      const motsIngredient = mots(nomCourant(i.nom));
+      const trouves = cherches.filter(f => correspond(f.mots, motsIngredient));
+      trouves.forEach(f => utilises.add(f.nom));
+      if (trouves.length) presents.push(i.nom);
+      else if (i.fourni) manquants.push(i.nom);
+    }
+    if (utilises.size) resultats.push({ recette: r, presents, manquants, utilises: utilises.size });
+  }
+  // HelloFresh republie parfois une recette sous un autre identifiant : un seul exemplaire par nom.
+  const vus = new Set();
+  return resultats.sort((a, b) => b.utilises - a.utilises || a.manquants.length - b.manquants.length
+    || a.recette.nom.localeCompare(b.recette.nom, "fr"))
+    .filter(x => !vus.has(x.recette.nom.toLowerCase()) && vus.add(x.recette.nom.toLowerCase())).slice(0, nombre);
+}
+
 // Texte d'une ligne de courses, par exemple « 150 g + 1 pot » ou « 1 cs + 2 cc ».
 export function quantites({ quantites, note }) {
   const parts = quantites.flatMap(q => {
