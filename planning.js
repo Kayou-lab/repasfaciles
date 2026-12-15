@@ -22,17 +22,17 @@ export function duree(recette) {
 }
 
 // Recettes possibles : ni dans la semaine (`exclues`), ni dans les 2 semaines avant ou après.
-function candidates(recettes, semaines, semaine, exclues, tempsMax) {
+function candidates(recettes, semaines, semaine, exclues, tempsMax, accepte) {
   const prises = new Set(exclues);
   for (let i = -ECART_SEMAINES; i <= ECART_SEMAINES; i++) {
     if (i) for (const r of semaines[decaler(semaine, i)]?.repas ?? []) prises.add(r.id);
   }
   return [...recettes.values()].filter(r => !prises.has(r.id) && !/ en extra$/i.test(r.nom)
-    && (!tempsMax || (duree(r) && duree(r) <= tempsMax)));
+    && (!tempsMax || (duree(r) && duree(r) <= tempsMax)) && accepte(r));
 }
 
-export function tirer(recettes, semaines, semaine, nombre, { exclues = [], tempsMax = 0 } = {}) {
-  const reste = candidates(recettes, semaines, semaine, exclues, tempsMax);
+export function tirer(recettes, semaines, semaine, nombre, { exclues = [], tempsMax = 0, accepte = () => true } = {}) {
+  const reste = candidates(recettes, semaines, semaine, exclues, tempsMax, accepte);
   const choix = [];
   while (choix.length < nombre && reste.length) {
     choix.push(reste.splice(Math.floor(Math.random() * reste.length), 1)[0].id);
@@ -157,4 +157,40 @@ export function quantite({ quantite, unite }) {
   if (!quantite) return unite ?? "";
   const u = (unite ?? "").replace("(s)", quantite >= 2 ? "s" : "");
   return `${quantite.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${u}`.trim();
+}
+
+// Étiquettes de départ, tirées des cuisines et étiquettes HelloFresh. Les cuisines s'additionnent
+// entre elles ; les critères (et les étiquettes créées) restreignent le choix.
+export const ETIQUETTES = {
+  vegetarien: { nom: "Végétarien", type: "critere", tags: ["Végétarien", "Plant-based"] },
+  epice: { nom: "Épicé", type: "critere", tags: ["Épicé"] },
+  asiatique: { nom: "Asiatique", type: "cuisine",
+    cuisines: ["Asiatique", "Chinoise", "Japonaise", "Thaï", "Indonesian", "Taiwanese", "Vietnamese", "Indienne"] },
+  fusion: { nom: "Fusion", type: "cuisine", cuisines: ["Fusion", "Fusion cuisine"] },
+  italienne: { nom: "Italienne", type: "cuisine", cuisines: ["Italienne"] },
+  francaise: { nom: "Française", type: "cuisine", cuisines: ["Française"] },
+  latine: { nom: "Amérique latine", type: "cuisine", cuisines: ["Mexicaine", "Sydamerikansk", "South American", "Argentinsk"] },
+};
+
+// `perso` : modifications enregistrées, par identifiant ; null = étiquette supprimée.
+export function etiquettes(perso = {}) {
+  return [...new Set([...Object.keys(ETIQUETTES), ...Object.keys(perso)])]
+    .filter(id => perso[id] !== null)
+    .map(id => ({ id, type: "critere", ...ETIQUETTES[id], ...perso[id] }))
+    .filter(e => e.nom)
+    .sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+}
+
+export function aEtiquette(etiquette, recette) {
+  if (etiquette.ajouts?.[recette.id]) return true;
+  if (etiquette.retraits?.[recette.id]) return false;
+  return (etiquette.cuisines ?? []).some(c => recette.cuisines?.includes(c))
+    || (etiquette.tags ?? []).some(t => recette.tags?.includes(t));
+}
+
+export function filtre(liste, actives) {
+  const choisies = liste.filter(e => actives[e.id]);
+  const cuisines = choisies.filter(e => e.type === "cuisine");
+  const criteres = choisies.filter(e => e.type !== "cuisine");
+  return r => (!cuisines.length || cuisines.some(e => aEtiquette(e, r))) && criteres.every(e => aEtiquette(e, r));
 }
