@@ -6,63 +6,148 @@
 <meta name="robots" content="noindex">
 <title>Repas faciles</title>
 <style>
-:root { color-scheme: light dark; --fond: light-dark(#f6f7f4, #171a17); --carte: light-dark(#fff, #222622);
-  --texte: light-dark(#1d231d, #e8ece6); --doux: light-dark(#5c665c, #a3ada2); --trait: light-dark(#dde2da, #394039);
-  --vert: light-dark(#2c6e3f, #8fd0a0); --sur-vert: light-dark(#fff, #10210f); }
+:root { color-scheme: light dark;
+  --fond: light-dark(#f7f4ee, #141713); --carte: light-dark(#fff, #1f241e); --creux: light-dark(#f1ede4, #2a3029);
+  --texte: light-dark(#22281f, #eceee8); --doux: light-dark(#6b6f63, #a7ad9f); --trait: light-dark(#e6e0d4, #353b33);
+  --vert: light-dark(#2f7a46, #86d39c); --vert-pale: light-dark(#e4f2e7, #1e3524); --sur-vert: light-dark(#fff, #0f2214);
+  --orange: light-dark(#c2571a, #f2a66f); --orange-pale: light-dark(#fbeadf, #3a2618);
+  --ombre: 0 1px 2px rgb(0 0 0 / .05), 0 4px 14px rgb(0 0 0 / .06); --rayon: 16px; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--fond); color: var(--texte); font: 16px/1.45 system-ui, sans-serif; }
-main, header { max-width: 720px; margin: auto; padding: 12px 16px; }
-header { display: flex; justify-content: space-between; align-items: center; }
-h1 { font-size: 1.3rem; margin: 0; } h2 { font-size: 1.1rem; margin: 24px 0 8px; }
-button, select, .bouton { font: inherit; min-height: 44px; padding: 8px 14px; border: 1px solid var(--trait); border-radius: 8px;
-  background: var(--carte); color: var(--texte); cursor: pointer; display: inline-block; }
-.principal, [aria-pressed=true] { background: var(--vert); color: var(--sur-vert); border-color: var(--vert); }
+body { margin: 0; background: var(--fond); color: var(--texte); font: 16px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased; }
+main, header { max-width: 760px; margin: auto; padding: 12px 16px; }
+main { padding-bottom: 40px; }
+header { display: flex; justify-content: space-between; align-items: center; padding-top: 18px; }
+h1 { font-size: 1.45rem; margin: 0; letter-spacing: -.02em; } h1 span { margin-right: 6px; }
+h2 { font-size: 1.05rem; margin: 28px 0 10px; display: flex; align-items: center; gap: 8px; }
+h2 .compte { font-size: .8rem; font-weight: 600; color: var(--doux); background: var(--creux); border-radius: 999px; padding: 1px 9px; }
+button, select, .bouton { font: inherit; min-height: 44px; padding: 8px 16px; border: 1px solid var(--trait); border-radius: 999px;
+  background: var(--carte); color: var(--texte); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  transition: background .15s, border-color .15s, transform .1s; }
+button:hover, .bouton:hover { border-color: var(--vert); } button:active { transform: scale(.97); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--vert); outline-offset: 2px; }
+.principal { background: var(--vert); color: var(--sur-vert); border-color: var(--vert); font-weight: 600; }
+.discret { border-color: transparent; background: transparent; color: var(--doux); }
+button:disabled { opacity: .45; cursor: default; transform: none; }
+select { max-width: 100%; text-overflow: ellipsis; }
 .rang { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
-.semaine { justify-content: space-between; flex-wrap: nowrap; } .semaine strong { text-align: center; }
-.onglets button { flex: 1; }
-.repas { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 12px; margin: 10px 0; }
-summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .doux { color: var(--doux); font-size: .9rem; }
+.carte { background: var(--carte); border: 1px solid var(--trait); border-radius: var(--rayon); box-shadow: var(--ombre); padding: 14px; margin: 12px 0; }
+.doux { color: var(--doux); font-size: .9rem; }
+
+/* Onglets : en haut sur ordinateur, barre fixe en bas sur téléphone. */
+.onglets { display: flex; gap: 4px; background: var(--creux); border-radius: 999px; padding: 4px; margin: 8px 0 16px; }
+.onglets button { flex: 1; border: 0; background: transparent; font-weight: 600; color: var(--doux); }
+.onglets button[aria-pressed=true] { background: var(--carte); color: var(--vert); box-shadow: var(--ombre); }
+@media (max-width: 600px) {
+  .onglets { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; margin: 0; border-radius: 0; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: var(--carte); border-top: 1px solid var(--trait); }
+  .onglets button { flex-direction: column; gap: 0; font-size: .78rem; min-height: 54px; border-radius: 12px; padding: 4px; }
+  .onglets button span { font-size: 1.35rem; line-height: 1.2; }
+  .onglets button[aria-pressed=true] { background: var(--vert-pale); box-shadow: none; }
+  main { padding-bottom: 96px; }
+}
+
+/* Semaine affichée */
+.semaine { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.semaine button { width: 44px; padding: 0; font-size: 1.1rem; }
+.semaine div { text-align: center; } .semaine strong { display: block; font-size: 1.05rem; }
+
+/* Réglages en ligne et boutons groupés */
+.reglages { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; }
+.champ { display: flex; align-items: center; gap: 8px; font-size: .92rem; color: var(--doux); }
+.segments { display: inline-flex; background: var(--creux); border-radius: 999px; padding: 3px; gap: 2px; }
+.segments button { border: 0; background: transparent; min-height: 38px; padding: 4px 12px; font-size: .9rem; }
+.segments button[aria-pressed=true] { background: var(--vert); color: var(--sur-vert); font-weight: 600; }
+
+/* Cartes de recette */
+.recette { padding: 0; overflow: hidden; }
+.recette-tete { display: flex; gap: 14px; padding: 12px; align-items: center; }
+.vignette { width: 92px; height: 92px; border-radius: 12px; object-fit: cover; flex: none; background: var(--creux); }
+.vignette.vide { display: grid; place-items: center; font-size: 2rem; }
+.recette-tete h3 { font-size: 1.02rem; margin: 0 0 2px; line-height: 1.3; }
+.recette-tete p { margin: 0; }
+.puces { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.puce { font-size: .8rem; font-weight: 600; border-radius: 999px; padding: 2px 10px; background: var(--creux); color: var(--doux); }
+.puce.ok { background: var(--vert-pale); color: var(--vert); } .puce.manque { background: var(--orange-pale); color: var(--orange); }
+.recette-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 0 12px 12px; }
+.recette details { border-top: 1px solid var(--trait); }
+.recette summary { cursor: pointer; font-weight: 600; color: var(--vert); padding: 12px; list-style: none; }
+.recette summary::-webkit-details-marker { display: none; }
+.recette summary::before { content: "▸"; display: inline-block; margin-right: 8px; transition: transform .15s; }
+.recette details[open] summary::before { transform: rotate(90deg); }
+.recette-corps { padding: 0 16px 16px; }
+.recette-corps ul { padding-left: 20px; margin: 4px 0 16px; } .recette-corps li { margin: 2px 0; }
 .etape { white-space: pre-line; margin: 8px 0 20px; }
-.photo { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; margin-top: 12px; }
-.ligne { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--trait); padding: 2px 0; }
-.ligne > :first-child { flex: 1; } .ligne button { min-width: 44px; }
-.article { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
+.photo { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 12px; margin-top: 12px; }
+.liste-frigo { flex-basis: 100%; }
+.recette-actions > .rang { flex: 1 1 100%; min-width: 0; margin: 4px 0 0; } .recette-actions > .rang select { flex: 1 1 220px; min-width: 0; } .liste-frigo p { margin: 4px 0; font-size: .92rem; } .manque-texte { color: var(--orange); }
+
+/* État vide */
+.vide-etat { text-align: center; padding: 32px 20px; } .vide-etat .grand { font-size: 2.6rem; }
+.vide-etat p { margin: 8px 0 16px; }
+
+/* Liste de courses */
+.progression { height: 8px; border-radius: 999px; background: var(--creux); overflow: hidden; margin-top: 8px; }
+.progression div { height: 100%; background: var(--vert); border-radius: 999px; transition: width .3s; }
+.liste { padding: 4px 6px; }
+.ligne { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--trait); padding: 2px 6px; }
+.ligne:last-child { border-bottom: 0; }
+.ligne > :first-child { flex: 1; } .ligne button { min-width: 40px; min-height: 40px; padding: 0; }
+.article { display: flex; gap: 12px; align-items: center; min-height: 48px; cursor: pointer; }
 .article input, .choix input { width: 22px; height: 22px; accent-color: var(--vert); flex: none; }
 .article span:nth-child(2) { flex: 1; } .choix { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
-button:disabled { opacity: .5; cursor: default; }
-.fait { opacity: .55; text-decoration: line-through; }
-#frigo-saisie { font: inherit; min-height: 44px; padding: 8px 12px; border: 1px solid var(--trait); border-radius: 8px;
+.fait { opacity: .5; } .fait span:nth-child(2) { text-decoration: line-through; }
+details.repli { background: var(--carte); border: 1px solid var(--trait); border-radius: var(--rayon); padding: 4px 12px; margin: 12px 0; }
+details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+
+/* Frigo */
+.recherche { display: flex; gap: 8px; }
+#frigo-saisie { font: inherit; min-height: 48px; padding: 8px 16px; border: 1px solid var(--trait); border-radius: 999px;
   background: var(--carte); color: var(--texte); flex: 1; min-width: 0; }
-.etiquette { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 12px; border: 1px solid var(--trait);
-  border-radius: 999px; background: var(--carte); } .etiquette button { border: 0; min-height: 36px; min-width: 36px; padding: 0; }
-.manque { color: light-dark(#a3361f, #f0a08c); }
-#message { background: var(--carte); border-left: 4px solid var(--vert); padding: 10px 12px; }
+.etiquettes { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.etiquette { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 14px; border-radius: 999px;
+  background: var(--vert-pale); color: var(--vert); font-weight: 600; }
+.etiquette button { border: 0; background: transparent; color: inherit; min-height: 34px; min-width: 34px; padding: 0; }
+
+#message { background: var(--vert-pale); color: var(--texte); border-radius: 12px; padding: 10px 14px; margin: 8px 0; }
+.pied { margin-top: 32px; }
 </style>
 </head>
 <body>
-<header><h1>Repas faciles</h1><button id="compte" hidden></button></header>
+<header><h1><span aria-hidden="true">🥕</span>Repas faciles</h1><button id="compte" class="discret" hidden></button></header>
 <main>
   <p id="message" role="status">Chargement…</p>
   <div id="appli" hidden>
-    <div class="rang semaine"><button id="avant" aria-label="Semaine précédente">←</button><strong id="titre"></strong><button id="apres" aria-label="Semaine suivante">→</button></div>
-    <div class="rang onglets"><button id="voir-planning">Planning</button><button id="voir-courses">Courses</button><button id="voir-frigo">Dans mon frigo</button></div>
+    <nav class="onglets" aria-label="Sections">
+      <button id="voir-planning"><span aria-hidden="true">🍽️</span> Menu</button>
+      <button id="voir-courses"><span aria-hidden="true">🛒</span> Courses</button>
+      <button id="voir-frigo"><span aria-hidden="true">🧊</span> Mon frigo</button>
+    </nav>
+    <div class="carte semaine" id="barre-semaine">
+      <button id="avant" aria-label="Semaine précédente">‹</button>
+      <div><strong id="titre"></strong><span class="doux" id="sous-titre"></span></div>
+      <button id="apres" aria-label="Semaine suivante">›</button>
+    </div>
     <section id="planning"></section>
     <section id="courses" hidden></section>
     <section id="frigo" hidden>
-      <form class="rang" id="frigo-ajout">
-        <input id="frigo-saisie" list="frigo-connus" placeholder="Un ingrédient, par exemple poulet" autocomplete="off" aria-label="Ingrédient à ajouter">
-        <button class="principal">Ajouter</button>
-      </form>
-      <datalist id="frigo-connus"></datalist>
-      <div class="rang" id="frigo-liste"></div>
-      <label class="rang">Nombre de recettes :
-        <select id="frigo-nombre"><option>1</option><option>3</option><option>5</option><option>10</option></select></label>
+      <div class="carte">
+        <form class="recherche" id="frigo-ajout">
+          <input id="frigo-saisie" list="frigo-connus" placeholder="🔍 Ajoute un ingrédient : poulet, courgette…" autocomplete="off" aria-label="Ingrédient à ajouter">
+          <button class="principal">Ajouter</button>
+        </form>
+        <datalist id="frigo-connus"></datalist>
+        <div class="etiquettes" id="frigo-liste"></div>
+        <div class="reglages"><span class="champ">Recettes à proposer <span class="segments" id="frigo-nombre"></span></span></div>
+      </div>
       <div id="frigo-resultats"></div>
     </section>
-    <h2>Mes recettes</h2>
-    <p class="doux" id="total"></p>
-    <label class="bouton">Ajouter des recettes (.json)<input type="file" id="fichiers" accept=".json" multiple hidden></label>
+    <details class="repli pied">
+      <summary>📚 Mes recettes · <span id="total"></span></summary>
+      <p class="doux">Ajoute les fichiers créés par le script d'import (dossier <code>data/recettes</code>).</p>
+      <label class="bouton">Ajouter des recettes (.json)<input type="file" id="fichiers" accept=".json" multiple hidden></label>
+    </details>
   </div>
 </main>
 <script type="module">
@@ -134,8 +219,11 @@ onAuthStateChanged(auth, utilisateur => {
 
 function afficher() {
   const debut = new Date(semaine + "T00:00:00Z");
-  $("titre").textContent = "Semaine du " + debut.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  $("total").textContent = `${recettes.size} recette(s) enregistrée(s)`;
+  $("titre").textContent = "Semaine du " + debut.toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" });
+  const ecart = Math.round((debut - new Date(lundi(new Date()) + "T00:00:00Z")) / (7 * 864e5));
+  $("sous-titre").textContent = { [-1]: "Semaine dernière", 0: "Cette semaine", 1: "Semaine prochaine" }[ecart]
+    ?? (ecart > 0 ? `Dans ${ecart} semaines` : `Il y a ${-ecart} semaines`);
+  $("total").textContent = `${recettes.size} recette${recettes.size > 1 ? "s" : ""}`;
   for (const nom of ["planning", "courses", "frigo"]) {
     $(nom).hidden = onglet !== nom;
     $("voir-" + nom).setAttribute("aria-pressed", onglet === nom);
@@ -164,55 +252,86 @@ function remplacer(index) {
 }
 
 function choixTemps() {
-  const menu = el("select", {}, ...TEMPS.map(t => el("option", { value: t, textContent: t ? `${t} min` : "Sans limite" })));
+  const menu = el("select", {}, ...TEMPS.map(t => el("option", { value: t, textContent: t ? `${t} min max` : "Sans limite" })));
   menu.value = tempsMax;
   menu.onchange = () => setDoc(reference("reglages", "planning"), { tempsMax: +menu.value }, { merge: true }).catch(erreur);
-  return el("label", { className: "rang" }, "Temps maximum pour les prochains tirages :", menu);
+  return el("label", { className: "champ" }, "⏱️ Temps", menu);
 }
 
+// Boutons groupés dont un seul est actif, par exemple le nombre de personnes.
+function segments(valeurs, actif, choisir, texte = v => v) {
+  return el("span", { className: "segments" }, ...valeurs.map(v => {
+    const b = el("button", { textContent: texte(v), onclick: () => choisir(v) });
+    b.setAttribute("aria-pressed", v === actif);
+    return b;
+  }));
+}
+
+// Photo du plat : la dernière étape montre en général l'assiette terminée.
+function vignette(recette) {
+  const image = [...(recette?.images_etapes ?? [])].reverse().find(i => i?.startsWith("https://img.hellofresh.com/"));
+  if (!image) return el("div", { className: "vignette vide", textContent: "🍽️", ariaHidden: "true" });
+  const img = el("img", { className: "vignette", loading: "lazy", alt: "" });
+  img.onerror = () => img.replaceWith(el("div", { className: "vignette vide", textContent: "🍽️" }));
+  img.src = image;
+  return img;
+}
+
+// Haut d'une carte de recette : photo, nom, accroche et petites étiquettes (temps, etc.).
+function enteteRecette(recette, puces = []) {
+  const minutes = duree(recette);
+  return el("div", { className: "recette-tete" }, vignette(recette), el("div", {},
+    el("h3", { textContent: recette?.nom ?? "Recette supprimée" }),
+    el("p", { className: "doux", textContent: recette?.sous_titre ?? "" }),
+    el("div", { className: "puces" }, ...(minutes ? [el("span", { className: "puce", textContent: `⏱️ ${minutes} min` })] : []), ...puces)));
+}
+
+const puce = (texte, classe = "") => el("span", { className: "puce " + classe, textContent: texte });
+
 // Recette repliable : ingrédients, étapes et photos. `cle` retient son ouverture entre deux affichages.
-function detailsRecette(cle, recette, personnes) {
-  const details = el("details", { open: ouverts.has(cle) }, el("summary", { textContent: recette?.nom ?? "Recette supprimée" }));
+function detailsRecette(cle, recette, personnes, contenuEnPlus = []) {
+  const details = el("details", { open: ouverts.has(cle) }, el("summary", { textContent: "Voir la recette" }));
   details.ontoggle = () => (details.open ? ouverts.add(cle) : ouverts.delete(cle));
   if (!recette) return details;
-  details.append(el("p", { className: "doux", textContent: recette.sous_titre ?? "" }),
+  const corps = el("div", { className: "recette-corps" }, ...contenuEnPlus, el("strong", { textContent: `Ingrédients pour ${personnes} personne${personnes > 1 ? "s" : ""}` }),
     el("ul", {}, ...ingredients(recette, personnes).map(x => el("li", { textContent: `${x.nom} : ${quantite(x)}` }))));
+  details.append(corps);
   const etapes = recette.etapes.map((texte, n) => ({ texte, image: recette.images_etapes?.[n] })).filter(e => e.texte);
-  if (!etapes.length) details.append(el("p", { className: "etape", textContent: "Étapes non fournies par HelloFresh." }));
+  corps.append(el("strong", { textContent: "Préparation" }));
+  if (!etapes.length) corps.append(el("p", { className: "etape", textContent: "Étapes non fournies par HelloFresh." }));
   etapes.forEach(({ texte, image }, n) => {
     // Chargée seulement à l'ouverture de la recette ; retirée si HelloFresh ne la fournit plus.
     if (image?.startsWith("https://img.hellofresh.com/")) {
       const photo = el("img", { className: "photo", loading: "lazy", alt: "", onerror: () => photo.remove() });
       photo.src = image;
-      details.append(photo);
+      corps.append(photo);
     }
-    details.append(el("p", { className: "etape", textContent: `${n + 1}. ${texte}` }));
+    corps.append(el("p", { className: "etape", textContent: `${n + 1}. ${texte}` }));
   });
-  details.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh" }));
+  corps.append(el("a", { href: recette.url, target: "_blank", rel: "noopener", textContent: "Voir sur HelloFresh ↗" }));
   return details;
 }
 
 function affPlanning(plan) {
-  if (!plan) return [choixTemps(), el("p", { textContent: "Rien de prévu cette semaine." }),
-    el("button", { className: "principal", textContent: `Choisir ${NB_REPAS} repas`, onclick: generer })];
-  const tous = PERSONNES.map(n => el("button", { textContent: `${n} pers.`, onclick: () => changer(null, { personnes: n }) }));
+  if (!plan) return [
+    el("div", { className: "carte reglages" }, choixTemps()),
+    el("div", { className: "carte vide-etat" }, el("div", { className: "grand", textContent: "🍽️" }),
+      el("strong", { textContent: "Rien de prévu cette semaine" }),
+      el("p", { className: "doux", textContent: `L'appli tire ${NB_REPAS} recettes au hasard, sans reprendre celles des 2 semaines autour.` }),
+      el("button", { className: "principal", textContent: `✨ Choisir ${NB_REPAS} repas`, onclick: generer }))];
+  const communes = plan.repas.every(r => r.personnes === plan.repas[0]?.personnes) ? plan.repas[0]?.personnes : null;
   return [
-    choixTemps(),
-    el("div", { className: "rang" }, "Tous les repas pour :", ...tous),
+    el("div", { className: "carte reglages" }, choixTemps(),
+      el("span", { className: "champ" }, "👥 Tous les repas", segments(PERSONNES, communes, n => changer(null, { personnes: n })))),
     ...plan.repas.map((r, i) => {
       const recette = recettes.get(r.id);
-      const details = detailsRecette(r.id, recette, r.personnes);
-      const minutes = duree(recette);
-      const boutons = PERSONNES.map(n => {
-        const b = el("button", { textContent: `${n} pers.`, onclick: () => changer(i, { personnes: n }) });
-        b.setAttribute("aria-pressed", r.personnes === n);
-        return b;
-      });
-      return el("div", { className: "repas" }, details, el("div", { className: "rang" }, ...boutons,
-        el("button", { textContent: "Remplacer", onclick: () => remplacer(i) }),
-        el("span", { className: "doux", textContent: minutes ? `${minutes} min` : "" })));
+      return el("article", { className: "carte recette" }, enteteRecette(recette),
+        el("div", { className: "recette-actions" },
+          segments(PERSONNES, r.personnes, n => changer(i, { personnes: n }), n => `${n} pers.`),
+          el("button", { className: "discret", textContent: "🔄 Autre recette", onclick: () => remplacer(i) })),
+        detailsRecette(r.id, recette, r.personnes));
     }),
-    el("button", { textContent: "Refaire toute la semaine", onclick: generer }),
+    el("div", { className: "rang" }, el("button", { textContent: "🎲 Refaire toute la semaine", onclick: generer })),
   ];
 }
 
@@ -249,13 +368,16 @@ function affSupprimes(articles) {
 
 function repliable(id, titre, lignes, entete = []) {
   if (!lignes.length) return [];
-  const d = el("details", { open: ouverts.has(id) }, el("summary", { textContent: `${titre} (${lignes.length})` }), ...entete, ...lignes);
+  const d = el("details", { className: "repli", open: ouverts.has(id) }, el("summary", { textContent: `${titre} (${lignes.length})` }), ...entete, ...lignes);
   d.ontoggle = () => (d.open ? ouverts.add(id) : ouverts.delete(id));
   return [d];
 }
 
 function affCourses(plan) {
-  if (!plan) return [el("p", { textContent: "Choisis d'abord les repas de la semaine." })];
+  if (!plan) return [el("div", { className: "carte vide-etat" }, el("div", { className: "grand", textContent: "🛒" }),
+    el("strong", { textContent: "Pas encore de liste" }),
+    el("p", { className: "doux", textContent: "La liste de courses se crée à partir du menu de la semaine." }),
+    el("button", { className: "principal", textContent: "Aller au menu", onclick: () => { onglet = "planning"; afficher(); } }))];
   const caches = new Set(nomsMasques().map(n => n.toLowerCase()));
   const visibles = courses(recettes, plan.repas).filter(l => !caches.has(l.cle));
   const liste = visibles.filter(l => !plan.retires?.[l.cle]);
@@ -267,13 +389,22 @@ function affCourses(plan) {
       && l.quantites.every(q => achete.find(a => a.unite === q.unite)?.quantite >= q.quantite);
     const caseACocher = el("input", { type: "checkbox", checked: fait });
     caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantites : null } }, { merge: true });
-    const supprimer = el("button", { textContent: "✕", onclick: () => ecrire({ retires: { [l.cle]: true } }, { merge: true }) });
+    const supprimer = el("button", { className: "discret", title: "Retirer de la liste cette semaine", textContent: "✕", onclick: () => ecrire({ retires: { [l.cle]: true } }, { merge: true }) });
     supprimer.setAttribute("aria-label", `Supprimer ${l.nom}`);
     return el("div", { className: "ligne" }, el("label", { className: "article" + (fait ? " fait" : "") }, caseACocher,
       el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantites(l) })), supprimer);
   };
-  return [el("h2", { textContent: "À acheter" }), ...liste.filter(l => l.fourni).map(article),
-    el("h2", { textContent: "À vérifier dans les placards" }), ...liste.filter(l => !l.fourni).map(article),
+  const aAcheter = liste.filter(l => l.fourni), placards = liste.filter(l => !l.fourni);
+  const faits = liste.filter(l => Array.isArray(plan.coches?.[l.cle])
+    && l.quantites.every(q => plan.coches[l.cle].find(a => a.unite === q.unite)?.quantite >= q.quantite)).length;
+  const titre = (texte, n) => el("h2", {}, texte, el("span", { className: "compte", textContent: n }));
+  const bloc = lignes => (lignes.length ? [el("div", { className: "carte liste" }, ...lignes.map(article))]
+    : [el("p", { className: "doux", textContent: "Rien ici." })]);
+  return [
+    el("div", { className: "carte" }, el("strong", { textContent: liste.length && faits === liste.length ? "✅ Tout est coché !" : `${faits} sur ${liste.length} article${liste.length > 1 ? "s" : ""} coché${faits > 1 ? "s" : ""}` }),
+      el("div", { className: "progression" }, el("div", { style: `width: ${liste.length ? (100 * faits) / liste.length : 0}%` }))),
+    titre("🛒 À acheter", aAcheter.length), ...bloc(aAcheter),
+    titre("🧂 À vérifier dans les placards", placards.length), ...bloc(placards),
     ...affSupprimes(retires),
     ...repliable("masques", "Toujours masqués", nomsMasques().sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
       el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => reafficher(nom) }))))];
@@ -294,34 +425,37 @@ function affFrigo(plan) {
     connus = ingredientsConnus(recettes);
     $("frigo-connus").replaceChildren(...connus.map(nom => el("option", { value: nom })));
   }
-  $("frigo-nombre").value = frigo.nombre;
+  $("frigo-nombre").replaceChildren(...segments([1, 3, 5, 10], frigo.nombre, n => ecrireFrigo({ nombre: n })).children);
   $("frigo-liste").replaceChildren(...frigo.ingredients.map(nom => {
     const retirer = el("button", { textContent: "✕", onclick: () => ecrireFrigo({ ingredients: frigo.ingredients.filter(n => n !== nom) }) });
     retirer.setAttribute("aria-label", `Retirer ${nom}`);
     return el("span", { className: "etiquette" }, nom, retirer);
   }));
-  if (!frigo.ingredients.length) return $("frigo-resultats").replaceChildren(
-    el("p", { className: "doux", textContent: "Ajoute les ingrédients que tu as sous la main pour voir les recettes qui les utilisent." }));
+  $("frigo-liste").hidden = !frigo.ingredients.length;
+  const vide = (emoji, titre, texte) => $("frigo-resultats").replaceChildren(el("div", { className: "carte vide-etat" },
+    el("div", { className: "grand", textContent: emoji }), el("strong", { textContent: titre }), el("p", { className: "doux", textContent: texte })));
+  if (!frigo.ingredients.length) return vide("🧊", "Qu'as-tu sous la main ?",
+    "Ajoute quelques ingrédients : l'appli te propose les recettes qui en utilisent le plus.");
   const trouvees = recettesDuFrigo(recettes, frigo.ingredients, frigo.nombre);
-  if (!trouvees.length) return $("frigo-resultats").replaceChildren(el("p", { textContent: "Aucune recette n'utilise ces ingrédients." }));
+  if (!trouvees.length) return vide("🤔", "Aucune recette trouvée", "Essaie un autre ingrédient, ou un nom plus simple (poulet plutôt que blanc de poulet).");
   const prevus = plan?.repas ?? [];
   $("frigo-resultats").replaceChildren(...trouvees.map(({ recette, presents, manquants }) => {
-    const carte = el("div", { className: "repas" }, detailsRecette("frigo:" + recette.id, recette, prevus[0]?.personnes ?? 2),
-      el("p", { textContent: `✔ Tu as : ${presents.join(", ")}` }),
-      el("p", { className: manquants.length ? "manque" : "doux",
-        textContent: manquants.length ? `✘ Il manque : ${manquants.join(", ")}` : "Rien ne manque, hors produits de base." }));
-    const minutes = duree(recette);
-    if (prevus.some(r => r.id === recette.id)) {
-      carte.append(el("p", { className: "doux", textContent: "Déjà au planning de cette semaine." + (minutes ? ` · ${minutes} min` : "") }));
-      return carte;
+    const puces = [puce(`✔ ${presents.length} du frigo`, "ok"),
+      manquants.length ? puce(`${manquants.length} à acheter`, "manque") : puce("Rien à acheter", "ok")];
+    const liste = el("div", { className: "liste-frigo" }, el("p", { textContent: `✔ Tu as : ${presents.join(", ")}` }),
+      ...(manquants.length ? [el("p", { className: "manque-texte", textContent: `🛒 Il manque : ${manquants.join(", ")}` })] : []));
+    let actions;
+    if (prevus.some(r => r.id === recette.id)) actions = el("span", { className: "puce ok", textContent: "✓ Déjà au menu de la semaine" });
+    else {
+      const menu = el("select", { ariaLabel: "Où l'ajouter" },
+        ...(prevus.length < NB_REPAS ? [el("option", { value: "ajout", textContent: "En plus des repas prévus" })] : []),
+        ...prevus.map((r, i) => el("option", { value: i, textContent: `À la place de : ${recettes.get(r.id)?.nom ?? "recette supprimée"}` })));
+      actions = el("div", { className: "rang" }, menu, el("button", { className: "principal", textContent: "＋ Ajouter au menu",
+        onclick: () => { ajouterAuPlanning(recette.id, menu.value); dire(`« ${recette.nom} » ajoutée au menu de la semaine.`); } }));
     }
-    const menu = el("select", { ariaLabel: "Où l'ajouter" },
-      ...(prevus.length < NB_REPAS ? [el("option", { value: "ajout", textContent: "En plus des repas prévus" })] : []),
-      ...prevus.map((r, i) => el("option", { value: i, textContent: `À la place de : ${recettes.get(r.id)?.nom ?? "recette supprimée"}` })));
-    carte.append(el("div", { className: "rang" }, menu,
-      el("button", { textContent: "Ajouter au planning", onclick: () => { ajouterAuPlanning(recette.id, menu.value); dire(`« ${recette.nom} » ajoutée au planning de la semaine.`); } }),
-      el("span", { className: "doux", textContent: minutes ? `${minutes} min` : "" })));
-    return carte;
+    return el("article", { className: "carte recette" }, enteteRecette(recette, puces),
+      el("div", { className: "recette-actions" }, liste, actions),
+      detailsRecette("frigo:" + recette.id, recette, prevus[0]?.personnes ?? 2));
   }));
 }
 
@@ -332,7 +466,6 @@ $("frigo-ajout").onsubmit = evenement => {
   if (nom && !frigo.ingredients.some(n => n.toLowerCase() === nom.toLowerCase()))
     ecrireFrigo({ ingredients: [...frigo.ingredients, nom] });
 };
-$("frigo-nombre").onchange = () => ecrireFrigo({ nombre: +$("frigo-nombre").value });
 $("voir-frigo").onclick = () => { onglet = "frigo"; afficher(); };
 $("avant").onclick = () => { semaine = decaler(semaine, -1); selection.clear(); dire(""); afficher(); };
 $("apres").onclick = () => { semaine = decaler(semaine, 1); selection.clear(); dire(""); afficher(); };
