@@ -164,9 +164,10 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 </main>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, reauthenticateWithPopup } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-import { NB_REPAS, MAX_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre } from "./planning.js";
+import { NB_REPAS, MAX_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre, estCoche, tachesCourses, clesCocheesDansTasks } from "./planning.js";
+import * as Tasks from "./tasks.js";
 
 // Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
 const app = initializeApp({
@@ -183,7 +184,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 
 const $ = id => document.getElementById(id);
 let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0, perso = {}, actives = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
-let frigo = { ingredients: [], nombre: 3 }, connus = null, noms = null;
+let frigo = { ingredients: [], nombre: 3 }, connus = null, noms = null, reglagesTasks = null;
 const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
@@ -215,7 +216,7 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
   arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0; perso = {}; actives = {}; selection.clear();
-  frigo = { ingredients: [], nombre: 3 }; connus = noms = null;
+  frigo = { ingredients: [], nombre: 3 }; connus = noms = null; reglagesTasks = null;
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -235,6 +236,7 @@ onAuthStateChanged(auth, utilisateur => {
     actives = docs.find(d => d.id === "planning")?.data().etiquettes ?? {};
     perso = docs.find(d => d.id === "etiquettes")?.data().liste ?? {};
     frigo = { ingredients: [], nombre: 3, ...docs.find(d => d.id === "frigo")?.data() };
+    reglagesTasks = docs.find(d => d.id === "tasks")?.data() ?? null;
   });
   ecouter("semaines", docs => { semaines = Object.fromEntries(docs.map(d => [d.id, d.data()])); });
 });
@@ -501,15 +503,9 @@ function affCourses(plan) {
     el("strong", { textContent: "Pas encore de liste" }),
     el("p", { className: "doux", textContent: "La liste de courses se crée à partir du menu de la semaine." }),
     el("button", { className: "principal", textContent: "Aller au menu", onclick: () => { onglet = "planning"; afficher(); } }))];
-  const caches = new Set(nomsMasques().map(n => n.toLowerCase()));
-  const visibles = courses(recettes, plan.repas).filter(l => !caches.has(l.cle));
-  const liste = visibles.filter(l => !plan.retires?.[l.cle]);
-  const retires = visibles.filter(l => plan.retires?.[l.cle]);
+  const { liste, retires } = lignesCourses(plan);
   const article = l => {
-    // Les quantités cochées sont retenues : si le besoin augmente, l'article se décoche.
-    const achete = plan.coches?.[l.cle];
-    const fait = Array.isArray(achete)
-      && l.quantites.every(q => achete.find(a => a.unite === q.unite)?.quantite >= q.quantite);
+    const fait = estCoche(plan, l);
     const caseACocher = el("input", { type: "checkbox", checked: fait });
     caseACocher.onchange = () => ecrire({ coches: { [l.cle]: caseACocher.checked ? l.quantites : null } }, { merge: true });
     const supprimer = el("button", { className: "discret", title: "Retirer de la liste cette semaine", textContent: "✕", onclick: () => ecrire({ retires: { [l.cle]: true } }, { merge: true }) });
@@ -518,19 +514,98 @@ function affCourses(plan) {
       el("span", { textContent: l.nom }), el("span", { className: "doux", textContent: quantites(l) })), supprimer);
   };
   const aAcheter = liste.filter(l => l.fourni), placards = liste.filter(l => !l.fourni);
-  const faits = liste.filter(l => Array.isArray(plan.coches?.[l.cle])
-    && l.quantites.every(q => plan.coches[l.cle].find(a => a.unite === q.unite)?.quantite >= q.quantite)).length;
+  const faits = liste.filter(l => estCoche(plan, l)).length;
   const titre = (texte, n) => el("h2", {}, texte, el("span", { className: "compte", textContent: n }));
   const bloc = lignes => (lignes.length ? [el("div", { className: "carte liste" }, ...lignes.map(article))]
     : [el("p", { className: "doux", textContent: "Rien ici." })]);
   return [
     el("div", { className: "carte" }, el("strong", { textContent: liste.length && faits === liste.length ? "✅ Tout est coché !" : `${faits} sur ${liste.length} article${liste.length > 1 ? "s" : ""} coché${faits > 1 ? "s" : ""}` }),
       el("div", { className: "progression" }, el("div", { style: `width: ${liste.length ? (100 * faits) / liste.length : 0}%` }))),
+    blocTasks(aAcheter),
     titre("🛒 À acheter", aAcheter.length), ...bloc(aAcheter),
     titre("🧂 À vérifier dans les placards", placards.length), ...bloc(placards),
     ...affSupprimes(retires),
     ...repliable("masques", "Toujours masqués", nomsMasques().sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
       el("div", { className: "ligne" }, el("span", { textContent: nom }), el("button", { textContent: "Réafficher", onclick: () => reafficher(nom) }))))];
+}
+
+// Articles de la semaine, sans ceux masqués pour toujours ; `retires` : supprimés cette semaine.
+function lignesCourses(plan) {
+  const caches = new Set(nomsMasques().map(n => n.toLowerCase()));
+  const visibles = courses(recettes, plan?.repas ?? []).filter(l => !caches.has(l.cle));
+  return { liste: visibles.filter(l => !plan?.retires?.[l.cle]), retires: visibles.filter(l => plan?.retires?.[l.cle]) };
+}
+
+// --- Google Tasks : envoi de la section « À acheter », et retour des articles cochés dans le widget ---
+let tasksOccupe = false;
+const CLE_JETON = "jetonTasks";
+
+// Jeton d'accès à Google Tasks : gardé 55 min ; sinon `demander` ouvre la fenêtre Google (après un clic seulement).
+async function jetonTasks(demander) {
+  const garde = JSON.parse(localStorage.getItem(CLE_JETON) ?? "null");
+  if (garde?.uid === uid && garde.expire > Date.now()) return garde.jeton;
+  if (!demander) return null;
+  const fournisseur = new GoogleAuthProvider();
+  fournisseur.addScope(Tasks.PORTEE);
+  const resultat = await reauthenticateWithPopup(auth.currentUser, fournisseur);
+  const jeton = GoogleAuthProvider.credentialFromResult(resultat)?.accessToken;
+  if (!jeton) throw new Error("Google n'a pas donné l'accès à Google Tasks.");
+  localStorage.setItem(CLE_JETON, JSON.stringify({ uid, jeton, expire: Date.now() + 55 * 60000 }));
+  return jeton;
+}
+
+function erreurTasks(e) {
+  if (e.status === 401) localStorage.removeItem(CLE_JETON);
+  if (e.status === 401 || e.status === 403)
+    return dire("Google Tasks refuse l'accès : réessaie, et coche bien l'accès à « Google Tasks » dans la fenêtre Google.");
+  if (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") return dire("");
+  if (e.code === "auth/popup-blocked") return dire("Le navigateur a bloqué la fenêtre Google : autorise les fenêtres pour ce site.");
+  erreur(e);
+}
+
+async function envoyerTasks() {
+  if (tasksOccupe) return;
+  const plan = semaines[semaine], aAcheter = lignesCourses(plan).liste.filter(l => l.fourni);
+  tasksOccupe = true; afficher();
+  try {
+    const jeton = await jetonTasks(true);
+    dire("Envoi vers Google Tasks…");
+    const liste = await Tasks.liste(jeton);
+    await Tasks.remplacer(jeton, liste.id, tachesCourses(aAcheter, semaine, plan));
+    await setDoc(reference("reglages", "tasks"), { semaine, envoi: Date.now() }, { merge: true });
+    dire(`${aAcheter.length} article${aAcheter.length > 1 ? "s" : ""} dans la liste « ${Tasks.TITRE_LISTE} » de Google Tasks.`);
+  } catch (e) { erreurTasks(e); } finally { tasksOccupe = false; afficher(); }
+}
+
+// Coche dans l'appli les articles cochés dans Google Tasks. `auto` : sans fenêtre Google ni message si rien ne change.
+async function recupererTasks(auto) {
+  if (tasksOccupe) return;
+  const sem = semaine, plan = semaines[sem];
+  if (!plan?.repas?.length) return;
+  tasksOccupe = true; if (!auto) afficher();
+  try {
+    const jeton = await jetonTasks(!auto);
+    if (!jeton) return;
+    const cles = new Set(clesCocheesDansTasks(await Tasks.taches(jeton, (await Tasks.liste(jeton)).id), sem));
+    const nouveaux = lignesCourses(plan).liste.filter(l => cles.has(l.cle) && !estCoche(plan, l));
+    if (nouveaux.length) await setDoc(reference("semaines", sem),
+      { coches: Object.fromEntries(nouveaux.map(l => [l.cle, l.quantites])) }, { merge: true });
+    if (nouveaux.length || !auto) dire(nouveaux.length
+      ? `${nouveaux.length} article${nouveaux.length > 1 ? "s" : ""} coché${nouveaux.length > 1 ? "s" : ""} depuis Google Tasks.`
+      : "Rien de nouveau coché dans Google Tasks.");
+  } catch (e) { if (!auto) erreurTasks(e); } finally { tasksOccupe = false; afficher(); }
+}
+
+function blocTasks(aAcheter) {
+  const envoi = reglagesTasks?.semaine === semaine ? new Date(reglagesTasks.envoi) : null;
+  return el("div", { className: "carte" },
+    el("strong", { textContent: "📋 Widget Google Tasks" }),
+    el("p", { className: "doux", textContent: envoi
+      ? `Liste envoyée le ${envoi.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })} à ${envoi.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}. Ce que tu coches dans Tasks revient ici à l'ouverture de cet onglet.`
+      : "Envoie la liste « À acheter » dans Google Tasks pour la voir et la cocher dans son widget." }),
+    el("div", { className: "rang" },
+      el("button", { className: "principal", disabled: tasksOccupe || !aAcheter.length, textContent: envoi ? "📤 Renvoyer la liste" : "📤 Envoyer vers Google Tasks", onclick: envoyerTasks }),
+      el("button", { disabled: tasksOccupe || !envoi, textContent: "🔄 Récupérer les coches", onclick: () => recupererTasks(false) })));
 }
 
 const ecrireFrigo = modif => setDoc(reference("reglages", "frigo"), modif, { merge: true }).catch(erreur);
@@ -593,7 +668,9 @@ $("voir-frigo").onclick = () => { onglet = "frigo"; afficher(); };
 $("avant").onclick = () => { semaine = decaler(semaine, -1); selection.clear(); dire(""); afficher(); };
 $("apres").onclick = () => { semaine = decaler(semaine, 1); selection.clear(); dire(""); afficher(); };
 $("voir-planning").onclick = () => { onglet = "planning"; afficher(); };
-$("voir-courses").onclick = () => { onglet = "courses"; afficher(); };
+$("voir-courses").onclick = () => { onglet = "courses"; afficher(); recupererTasks(true); };
+// De retour dans l'appli (après les courses), les coches faites dans le widget reviennent.
+document.addEventListener("visibilitychange", () => { if (!document.hidden && uid && onglet === "courses") recupererTasks(true); });
 $("fichiers").onchange = async evenement => {
   const fichiers = [...evenement.target.files];
   evenement.target.value = "";

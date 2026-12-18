@@ -144,6 +144,26 @@ export function recettesDuFrigo(recettes, frigo, nombre) {
     .filter(x => !vus.has(x.recette.nom.toLowerCase()) && vus.add(x.recette.nom.toLowerCase())).slice(0, nombre);
 }
 
+// Les quantités cochées sont retenues : si le besoin augmente, l'article se décoche.
+export const estCoche = (plan, l) => Array.isArray(plan?.coches?.[l.cle])
+  && l.quantites.every(q => plan.coches[l.cle].find(a => a.unite === q.unite)?.quantite >= q.quantite);
+
+// Google Tasks : chaque tâche envoyée porte en note la semaine et la clé de son article,
+// ce qui permet de retrouver les tâches de l'appli sans toucher à celles ajoutées à la main.
+export const MARQUE_TACHE = "Repas faciles · ";
+export function lireNote(notes) {
+  const m = /^Repas faciles · (\d{4}-\d{2}-\d{2}) · (.+)$/.exec(notes ?? "");
+  return m ? { semaine: m[1], cle: m[2] } : null;
+}
+export const tachesCourses = (lignes, semaine, plan) => lignes.map(l => ({
+  title: quantites(l) ? `${l.nom} — ${quantites(l)}` : l.nom,
+  notes: `${MARQUE_TACHE}${semaine} · ${l.cle}`,
+  status: estCoche(plan, l) ? "completed" : "needsAction",
+}));
+// Clés des articles de la semaine cochés dans Google Tasks.
+export const clesCocheesDansTasks = (taches, semaine) => taches
+  .filter(t => t.status === "completed").map(t => lireNote(t.notes)).filter(n => n?.semaine === semaine).map(n => n.cle);
+
 // Texte d'une ligne de courses, par exemple « 150 g + 1 pot » ou « 1 cs + 2 cc ».
 export function quantites({ quantites, note }) {
   const parts = quantites.flatMap(q => {
