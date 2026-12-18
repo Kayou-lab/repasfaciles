@@ -1,13 +1,31 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Remplacer l'adresse par celle du compte Google autorisé, dans la console
+    function connecte() {
+      return request.auth != null && request.auth.token.email_verified;
+    }
+    // Remplacer l'adresse par celle du compte administrateur, dans la console
     // Firebase uniquement : ne pas publier son adresse dans ce fichier.
+    function estAdmin() {
+      return connecte() && request.auth.token.email == 'ADRESSE@gmail.com';
+    }
+    // Les membres sont ajoutés par l'administrateur depuis l'application (document membres/{adresse}).
+    function estMembre() {
+      return estAdmin() || (connecte()
+        && exists(/databases/$(database)/documents/membres/$(request.auth.token.email)));
+    }
+
+    match /membres/{adresse} {
+      allow read, write: if estAdmin();
+    }
+    // Catalogue de recettes commun : lu par tous les membres, alimenté par l'administrateur.
+    match /catalogue/{paquet} {
+      allow read: if estMembre();
+      allow write: if estAdmin();
+    }
+    // Carnet personnel de chaque membre : planning, réglages, avis et recettes ajoutées.
     match /utilisateurs/{uid}/{document=**} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == uid
-        && request.auth.token.email_verified
-        && request.auth.token.email == 'ADRESSE@gmail.com';
+      allow read, write: if estMembre() && request.auth.uid == uid;
     }
   }
 }

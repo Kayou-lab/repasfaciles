@@ -108,7 +108,7 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 
 /* Frigo */
 .recherche { display: flex; gap: 8px; }
-#frigo-saisie, #ajout-saisie { font: inherit; min-height: 48px; padding: 8px 16px; border: 1px solid var(--trait); border-radius: 999px;
+#frigo-saisie, #ajout-saisie, #membre-saisie { font: inherit; min-height: 48px; padding: 8px 16px; border: 1px solid var(--trait); border-radius: 999px;
   background: var(--carte); color: var(--texte); flex: 1; min-width: 0; }
 .etiquettes { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .etiquette { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 14px; border-radius: 999px;
@@ -158,17 +158,28 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
       <div id="frigo-resultats"></div>
     </section>
     <details class="repli pied">
-      <summary>📚 Mes recettes · <span id="total"></span></summary>
-      <p class="doux">Ajoute les fichiers créés par le script d'import (dossier <code>data/recettes</code>).</p>
-      <label class="bouton">Ajouter des recettes (.json)<input type="file" id="fichiers" accept=".json" multiple hidden></label>
+      <summary>📚 Recettes · <span id="total"></span></summary>
+      <p class="doux" id="import-info"></p>
+      <label class="bouton"><span id="import-libelle">Ajouter des recettes (.json)</span><input type="file" id="fichiers" accept=".json" multiple hidden></label>
     <section id="gestion"></section>
+    </details>
+    <details class="repli" id="admin" hidden>
+      <summary>🔑 Administration · <span id="admin-total"></span></summary>
+      <p class="doux">Les membres se connectent avec leur compte Google et partagent le catalogue de recettes. Chacun garde son propre menu, ses courses, son frigo et ses avis.</p>
+      <form class="recherche rang" id="membre-ajout">
+        <input id="membre-saisie" type="email" placeholder="adresse@gmail.com" autocomplete="off" aria-label="Adresse Gmail du membre à ajouter">
+        <button class="principal">Ajouter</button>
+      </form>
+      <div id="membres"></div>
+      <div id="migration"></div>
     </details>
   </div>
 </main>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, reauthenticateWithPopup } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, deleteDoc, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
+import { recetteValide, appliquerChangements, recettesDe, paquetsAEcrire, lots, adresseMembre } from "./carnets.js";
 import { NB_REPAS, MAX_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre, cleAvis, avisDe, estCoche, tachesCourses, clesCocheesDansTasks } from "./planning.js";
 import * as Tasks from "./tasks.js";
 
@@ -188,8 +199,10 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 const $ = id => document.getElementById(id);
 let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0, perso = {}, actives = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
 let frigo = { ingredients: [], nombre: 3 }, connus = null, noms = null, reglagesTasks = null, avis = {};
+// Recettes par paquets : `catalogue` commun à tous, `carnet` propre au compte. `admin` : accès à la liste des membres.
+let catalogue = new Map(), carnet = new Map(), admin = false, membres = [], importOccupe = false;
 const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
-const charge = { recettes: false, semaines: false, reglages: false };
+const charge = { catalogue: false, carnet: false, semaines: false, reglages: false };
 const ouverts = new Set();
 const selection = new Set(); // articles supprimés cochés, sur cet appareil seulement
 
@@ -220,6 +233,7 @@ onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
   arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0; perso = {}; actives = {}; selection.clear();
   frigo = { ingredients: [], nombre: 3 }; connus = noms = null; reglagesTasks = null; avis = {};
+  catalogue = new Map(); carnet = new Map(); admin = false; membres = []; $("admin").hidden = true;
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -228,11 +242,26 @@ onAuthStateChanged(auth, utilisateur => {
   $("compte").onclick = () => (uid ? signOut(auth) : signInWithPopup(auth, new GoogleAuthProvider())).catch(erreur);
   if (!uid) return dire("Connecte-toi avec ton compte Google pour voir ton planning.");
   dire("Chargement…");
-  const ecouter = (nom, recevoir) => arrets.push(onSnapshot(collection(db, "utilisateurs", uid, nom), s => {
-    recevoir(s.docs); charge[nom] = true;
+  // Un compte qui n'est pas membre est refusé dès le premier chargement.
+  const refus = e => (e.code === "permission-denied" && $("appli").hidden
+    ? dire(`Le compte ${utilisateur.email} n'a pas accès à Repas faciles. Demande à l'administrateur de l'ajouter, puis recharge la page.`)
+    : erreur(e));
+  const ecouterRef = (nom, ref, recevoir) => arrets.push(onSnapshot(ref, s => {
+    recevoir(s); charge[nom] = true;
     if (Object.values(charge).every(Boolean)) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
-  }, erreur));
-  ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); connus = noms = null; });
+  }, refus));
+  const ecouter = (nom, recevoir) => ecouterRef(nom, collection(db, "utilisateurs", uid, nom), s => recevoir(s.docs));
+  const paquets = (cible, s) => {
+    appliquerChangements(cible, s.docChanges().map(c => ({ type: c.type, id: c.doc.id, json: c.doc.data()?.recettes })));
+    recettes = recettesDe(catalogue, carnet); connus = noms = null;
+  };
+  ecouterRef("catalogue", collection(db, "catalogue"), s => paquets(catalogue, s));
+  ecouterRef("carnet", collection(db, "utilisateurs", uid, "carnet"), s => paquets(carnet, s));
+  // Seul l'administrateur peut lire la liste des membres : un refus signifie simplement « pas administrateur ».
+  arrets.push(onSnapshot(collection(db, "membres"), s => {
+    admin = true; membres = s.docs.map(d => d.id).sort();
+    if (!$("appli").hidden) afficher();
+  }, () => { admin = false; }));
   ecouter("reglages", docs => {
     masques = docs.find(d => d.id === "courses")?.data().masques ?? {};
     tempsMax = docs.find(d => d.id === "planning")?.data().tempsMax ?? 0;
@@ -252,6 +281,8 @@ function afficher() {
   $("sous-titre").textContent = { [-1]: "Semaine dernière", 0: "Cette semaine", 1: "Semaine prochaine" }[ecart]
     ?? (ecart > 0 ? `Dans ${ecart} semaines` : `Il y a ${-ecart} semaines`);
   $("total").textContent = `${recettes.size} recette${recettes.size > 1 ? "s" : ""}`;
+  affImport();
+  affAdmin();
   for (const nom of ["planning", "courses", "frigo"]) {
     $(nom).hidden = onglet !== nom;
     $("voir-" + nom).setAttribute("aria-pressed", onglet === nom);
@@ -717,25 +748,84 @@ $("voir-planning").onclick = () => { onglet = "planning"; afficher(); };
 $("voir-courses").onclick = () => { onglet = "courses"; afficher(); recupererTasks(true); };
 // De retour dans l'appli (après les courses), les coches faites dans le widget reviennent.
 document.addEventListener("visibilitychange", () => { if (!document.hidden && uid && onglet === "courses") recupererTasks(true); });
+// --- Recettes : l'administrateur alimente le catalogue commun, un membre son propre carnet ---
+const refPaquet = nom => (admin ? doc(db, "catalogue", nom) : reference("carnet", nom));
+
+// Écrit les recettes par paquets ; renvoie le nombre de paquets réécrits.
+async function enregistrer(nouvelles) {
+  const aEcrire = paquetsAEcrire(admin ? catalogue : carnet, nouvelles);
+  for (const lot of lots(aEcrire)) {
+    const ecriture = writeBatch(db);
+    for (const [nom, json] of lot) ecriture.set(refPaquet(nom), { recettes: json });
+    await ecriture.commit();
+  }
+  return aEcrire.length;
+}
+
+function affImport() {
+  const ajoutees = recettesDe(carnet).size;
+  $("import-info").textContent = admin
+    ? "Tu es administrateur : les fichiers créés par le script d'import (dossier data/recettes) vont dans le catalogue commun, visible par tous les membres."
+    : `Recettes partagées par l'administrateur${ajoutees ? `, dont ${ajoutees} ajoutée${ajoutees > 1 ? "s" : ""} par toi` : ""}. Tu peux en ajouter à ton propre carnet avec des fichiers .json.`;
+  $("import-libelle").textContent = importOccupe ? "Envoi en cours…" : admin ? "Ajouter au catalogue commun (.json)" : "Ajouter à mon carnet (.json)";
+}
+
 $("fichiers").onchange = async evenement => {
   const fichiers = [...evenement.target.files];
   evenement.target.value = "";
-  let valides = 0;
+  if (importOccupe || !fichiers.length) return;
+  importOccupe = true; afficher();
   try {
-    dire(`Envoi de ${fichiers.length} fichier(s)…`);
-    for (let i = 0; i < fichiers.length; i += 100) {
-      const lot = writeBatch(db);
-      for (const f of fichiers.slice(i, i + 100)) {
-        let r = null;
-        try { r = JSON.parse(await f.text()); } catch { /* compté comme ignoré */ }
-        if (!/^[0-9a-f]{24}$/.test(r?.id) || !r.nom || !r.portions || !r.etapes || !/^https:\/\/www\.hellofresh\.fr\//.test(r.url)) continue;
-        lot.set(reference("recettes", r.id), r);
-        valides++;
-      }
-      await lot.commit();
+    dire(`Lecture de ${fichiers.length} fichier(s)…`);
+    const valides = [];
+    for (const f of fichiers) {
+      try { const r = JSON.parse(await f.text()); if (recetteValide(r)) valides.push(r); } catch { /* compté comme ignoré */ }
     }
-    dire(`${valides} recette(s) envoyée(s), ${fichiers.length - valides} fichier(s) ignoré(s).`);
-  } catch (e) { erreur(e); }
+    dire(`Envoi de ${valides.length} recette(s)…`);
+    await enregistrer(valides);
+    dire(`${valides.length} recette(s) envoyée(s) ${admin ? "dans le catalogue commun" : "dans ton carnet"}, ${fichiers.length - valides.length} fichier(s) ignoré(s).`);
+  } catch (e) { erreur(e); } finally { importOccupe = false; afficher(); }
+};
+
+// Panneau réservé à l'administrateur : membres, et transfert de l'ancien carnet vers le catalogue.
+function affAdmin() {
+  $("admin").hidden = !admin;
+  if (!admin) return;
+  $("admin-total").textContent = `${membres.length} membre${membres.length > 1 ? "s" : ""}`;
+  $("membres").replaceChildren(...(membres.length ? membres.map(adresse => el("div", { className: "ligne" },
+    el("span", { textContent: adresse }),
+    el("button", { textContent: "Retirer", onclick: () => {
+      if (!confirm(`Retirer l'accès de ${adresse} ? Son menu et ses réglages sont conservés, mais il ne peut plus se connecter.`)) return;
+      deleteDoc(doc(db, "membres", adresse)).then(() => dire(`${adresse} n'a plus accès.`), erreur);
+    } }))) : [el("p", { className: "doux", textContent: "Aucun membre pour l'instant : toi seul as accès." })]));
+  // Avant le catalogue commun, les recettes étaient une par document dans le carnet de chaque compte.
+  $("migration").replaceChildren(...(catalogue.size ? [] : [el("div", { className: "carte" },
+    el("strong", { textContent: "Le catalogue commun est vide" }),
+    el("p", { className: "doux", textContent: "Copie les recettes de ton ancien carnet dans le catalogue, ou importe les fichiers .json ci-dessus." }),
+    el("button", { className: "principal", disabled: importOccupe, textContent: "📦 Copier mon ancien carnet", onclick: migrer }))]));
+}
+
+async function migrer() {
+  if (importOccupe) return;
+  importOccupe = true; afficher();
+  try {
+    dire("Lecture de l'ancien carnet…");
+    const anciennes = (await getDocs(collection(db, "utilisateurs", uid, "recettes"))).docs.map(d => d.data()).filter(recetteValide);
+    if (!anciennes.length) return dire("Ton ancien carnet est vide : importe les fichiers .json dans le catalogue.");
+    dire(`Copie de ${anciennes.length} recettes dans le catalogue…`);
+    await enregistrer(anciennes);
+    dire(`${anciennes.length} recettes copiées dans le catalogue commun.`);
+  } catch (e) { erreur(e); } finally { importOccupe = false; afficher(); }
+}
+
+$("membre-ajout").onsubmit = evenement => {
+  evenement.preventDefault();
+  const adresse = adresseMembre($("membre-saisie").value);
+  if (!adresse) return dire("Adresse invalide : saisis l'adresse Gmail complète du membre.");
+  if (membres.includes(adresse)) return dire(`${adresse} est déjà membre.`);
+  $("membre-saisie").value = "";
+  setDoc(doc(db, "membres", adresse), { ajoute: Date.now() })
+    .then(() => dire(`${adresse} peut maintenant se connecter avec ce compte Google.`), erreur);
 };
 </script>
 </body>
