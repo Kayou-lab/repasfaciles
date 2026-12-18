@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && GIT_TERMINAL_PROMPT=0 git pull --ff-only 2>&1 || echo 'git pull --ff-only a échoué (divergence ou réseau) : synchronisation manuelle nécessaire.'",
+            "timeout": 60,
+            "statusMessage": "Récupération des modifications (git pull)…"
+          }
+        ]
+      }
+    ]
+  }
+}

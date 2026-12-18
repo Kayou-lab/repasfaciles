@@ -1,3 +1,5 @@
 # Recettes importees : usage personnel, ne pas publier
 /data/
 __pycache__/
+# Reglages personnels de Claude Code
+/.claude/settings.local.json
