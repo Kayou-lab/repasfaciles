@@ -1,5 +1,6 @@
 // Règles de planification et de calcul de la liste de courses, sans affichage.
-export const NB_REPAS = 6;
+export const NB_REPAS = 6; // repas tirés d'un coup
+export const MAX_REPAS = 10; // repas possibles dans une semaine, ajoutés un par un
 const ECART_SEMAINES = 2;
 
 // Les semaines sont identifiées par la date de leur lundi (AAAA-MM-JJ).

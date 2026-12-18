@@ -105,7 +105,7 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 
 /* Frigo */
 .recherche { display: flex; gap: 8px; }
-#frigo-saisie { font: inherit; min-height: 48px; padding: 8px 16px; border: 1px solid var(--trait); border-radius: 999px;
+#frigo-saisie, #ajout-saisie { font: inherit; min-height: 48px; padding: 8px 16px; border: 1px solid var(--trait); border-radius: 999px;
   background: var(--carte); color: var(--texte); flex: 1; min-width: 0; }
 .etiquettes { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .etiquette { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 14px; border-radius: 999px;
@@ -132,6 +132,15 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
       <button id="apres" aria-label="Semaine suivante">›</button>
     </div>
     <section id="planning"></section>
+    <div class="carte" id="ajout-repas" hidden>
+      <strong>＋ Ajouter un repas</strong> <span class="doux" id="ajout-info"></span>
+      <form class="recherche rang" id="ajout-form">
+        <input id="ajout-saisie" list="noms-recettes" placeholder="🔍 Nom d'une recette…" autocomplete="off" aria-label="Recette à ajouter">
+        <button class="principal" id="ajout-valider">Ajouter</button>
+      </form>
+      <datalist id="noms-recettes"></datalist>
+      <button id="ajout-hasard">🎲 Au hasard</button>
+    </div>
     <section id="courses" hidden></section>
     <section id="frigo" hidden>
       <div class="carte">
@@ -157,7 +166,7 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-import { NB_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre } from "./planning.js";
+import { NB_REPAS, MAX_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre } from "./planning.js";
 
 // Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
 const app = initializeApp({
@@ -174,7 +183,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 
 const $ = id => document.getElementById(id);
 let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0, perso = {}, actives = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
-let frigo = { ingredients: [], nombre: 3 }, connus = null;
+let frigo = { ingredients: [], nombre: 3 }, connus = null, noms = null;
 const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
@@ -185,7 +194,15 @@ function el(balise, props = {}, ...enfants) {
   e.append(...enfants);
   return e;
 }
-function dire(texte) { $("message").textContent = texte; $("message").hidden = !texte; }
+// Message en haut de page ; avec `action`, un bouton (par exemple « Annuler ») et une disparition après 10 s.
+let minuteur;
+function dire(texte, action) {
+  clearTimeout(minuteur);
+  $("message").replaceChildren(texte, ...(action
+    ? [" ", el("button", { className: "discret", textContent: action.libelle, onclick: () => { dire(""); action.faire(); } })] : []));
+  $("message").hidden = !texte;
+  if (action) minuteur = setTimeout(() => dire(""), 10000);
+}
 function erreur(e) {
   console.error(e);
   dire(e.code === "permission-denied"
@@ -198,7 +215,7 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
   arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0; perso = {}; actives = {}; selection.clear();
-  frigo = { ingredients: [], nombre: 3 }; connus = null;
+  frigo = { ingredients: [], nombre: 3 }; connus = noms = null;
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -211,7 +228,7 @@ onAuthStateChanged(auth, utilisateur => {
     recevoir(s.docs); charge[nom] = true;
     if (Object.values(charge).every(Boolean)) { if ($("appli").hidden) dire(""); $("appli").hidden = false; afficher(); }
   }, erreur));
-  ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); connus = null; });
+  ecouter("recettes", docs => { recettes = new Map(docs.map(d => [d.id, d.data()])); connus = noms = null; });
   ecouter("reglages", docs => {
     masques = docs.find(d => d.id === "courses")?.data().masques ?? {};
     tempsMax = docs.find(d => d.id === "planning")?.data().tempsMax ?? 0;
@@ -238,11 +255,61 @@ function afficher() {
   $("courses").replaceChildren(...affCourses(plan));
   $("gestion").replaceChildren(...affGestion());
   if (onglet === "frigo") affFrigo(plan);
+  affAjout(plan);
+}
+
+// Panneau « Ajouter un repas » : fixe dans la page, pour garder la saisie en cours entre deux affichages.
+function affAjout(plan) {
+  $("ajout-repas").hidden = onglet !== "planning";
+  if (onglet !== "planning") return;
+  if (!noms) {
+    noms = new Map();
+    for (const r of recettes.values()) if (!/ en extra$/i.test(r.nom)) noms.set(r.nom.trim().toLowerCase(), [...(noms.get(r.nom.trim().toLowerCase()) ?? []), r.id]);
+    $("noms-recettes").replaceChildren(...[...recettes.values()].filter(r => noms.has(r.nom.trim().toLowerCase()))
+      .map(r => r.nom.trim()).filter((n, i, t) => t.indexOf(n) === i).sort((a, b) => a.localeCompare(b, "fr")).map(nom => el("option", { value: nom })));
+  }
+  const nombre = plan?.repas?.length ?? 0, plein = nombre >= MAX_REPAS;
+  $("ajout-info").textContent = plein ? `· ${MAX_REPAS} repas au maximum par semaine` : `· ${nombre} repas prévu${nombre > 1 ? "s" : ""}`;
+  for (const id of ["ajout-saisie", "ajout-valider", "ajout-hasard"]) $(id).disabled = plein;
+}
+
+// Ajoute un repas à la semaine affichée, par son nom ou au hasard.
+function ajouterRepas(id) {
+  if ((semaines[semaine]?.repas?.length ?? 0) >= MAX_REPAS) return dire(`${MAX_REPAS} repas au maximum par semaine.`);
+  ajouterAuPlanning(id, "ajout");
+  dire(`« ${recettes.get(id)?.nom} » ajouté au menu.`);
+}
+$("ajout-form").onsubmit = evenement => {
+  evenement.preventDefault();
+  const saisie = $("ajout-saisie").value.trim();
+  if (!saisie) return;
+  const prevus = new Set(semaines[semaine]?.repas?.map(r => r.id));
+  const ids = noms?.get(saisie.toLowerCase()) ?? [];
+  if (!ids.length) return dire(`Aucune recette ne s'appelle « ${saisie} ». Choisis un nom dans les suggestions.`);
+  const id = ids.find(i => !prevus.has(i));
+  if (!id) return dire("Cette recette est déjà au menu de la semaine.");
+  $("ajout-saisie").value = "";
+  ajouterRepas(id);
+};
+$("ajout-hasard").onclick = () => {
+  const [id] = tirer(recettes, semaines, semaine, 1,
+    { exclues: semaines[semaine]?.repas?.map(r => r.id) ?? [], tempsMax, accepte: filtre(etiquettes(perso), actives) });
+  if (!id) return dire("Aucune autre recette disponible avec ces filtres et l'écart de 2 semaines.");
+  ajouterRepas(id);
+};
+
+// Retire un repas ; le message propose d'annuler pendant 10 secondes.
+function retirer(index) {
+  const avant = semaines[semaine].repas, sem = semaine;
+  const nom = recettes.get(avant[index].id)?.nom ?? "Le repas";
+  ecrire({ repas: avant.filter((_, i) => i !== index) }, { merge: true });
+  dire(`« ${nom} » retiré du menu.`, { libelle: "Annuler",
+    faire: () => setDoc(reference("semaines", sem), { repas: avant }, { merge: true }).catch(erreur) });
 }
 
 function generer() {
   const plan = semaines[semaine];
-  if (plan && !confirm("Remplacer tout le planning et la liste de courses de cette semaine ?")) return;
+  if (plan?.repas?.length && !confirm("Remplacer tout le planning et la liste de courses de cette semaine ?")) return;
   const ids = tirer(recettes, semaines, semaine, NB_REPAS, { tempsMax, accepte: filtre(etiquettes(perso), actives) });
   if (!ids.length) return dire(recettes.size ? "Aucune recette disponible avec ces filtres et l'écart de 2 semaines." : "Ajoute d'abord des recettes ci-dessous.");
   dire(ids.length < NB_REPAS ? `Seulement ${ids.length} recette(s) disponible(s) avec ces filtres et l'écart de 2 semaines.` : "");
@@ -367,7 +434,7 @@ function affGestion() {
 }
 
 function affPlanning(plan) {
-  if (!plan) return [
+  if (!plan?.repas?.length) return [
     el("div", { className: "carte reglages" }, choixTemps()), choixEtiquettes(),
     el("div", { className: "carte vide-etat" }, el("div", { className: "grand", textContent: "🍽️" }),
       el("strong", { textContent: "Rien de prévu cette semaine" }),
@@ -383,7 +450,8 @@ function affPlanning(plan) {
       return el("article", { className: "carte recette" }, enteteRecette(recette),
         el("div", { className: "recette-actions" },
           segments(PERSONNES, r.personnes, n => changer(i, { personnes: n }), n => `${n} pers.`),
-          el("button", { className: "discret", textContent: "🔄 Autre recette", onclick: () => remplacer(i) })),
+          el("span", {}, el("button", { className: "discret", textContent: "🔄 Autre recette", onclick: () => remplacer(i) }),
+            el("button", { className: "discret", textContent: "🗑️ Retirer", onclick: () => retirer(i) }))),
         detailsRecette(r.id, recette, r.personnes));
     }),
     el("div", { className: "rang" }, el("button", { textContent: "🎲 Refaire toute la semaine", onclick: generer })),
@@ -429,7 +497,7 @@ function repliable(id, titre, lignes, entete = []) {
 }
 
 function affCourses(plan) {
-  if (!plan) return [el("div", { className: "carte vide-etat" }, el("div", { className: "grand", textContent: "🛒" }),
+  if (!plan?.repas?.length) return [el("div", { className: "carte vide-etat" }, el("div", { className: "grand", textContent: "🛒" }),
     el("strong", { textContent: "Pas encore de liste" }),
     el("p", { className: "doux", textContent: "La liste de courses se crée à partir du menu de la semaine." }),
     el("button", { className: "principal", textContent: "Aller au menu", onclick: () => { onglet = "planning"; afficher(); } }))];
@@ -503,7 +571,7 @@ function affFrigo(plan) {
     if (prevus.some(r => r.id === recette.id)) actions = el("span", { className: "puce ok", textContent: "✓ Déjà au menu de la semaine" });
     else {
       const menu = el("select", { ariaLabel: "Où l'ajouter" },
-        ...(prevus.length < NB_REPAS ? [el("option", { value: "ajout", textContent: "En plus des repas prévus" })] : []),
+        ...(prevus.length < MAX_REPAS ? [el("option", { value: "ajout", textContent: "En plus des repas prévus" })] : []),
         ...prevus.map((r, i) => el("option", { value: i, textContent: `À la place de : ${recettes.get(r.id)?.nom ?? "recette supprimée"}` })));
       actions = el("div", { className: "rang" }, menu, el("button", { className: "principal", textContent: "＋ Ajouter au menu",
         onclick: () => { ajouterAuPlanning(recette.id, menu.value); dire(`« ${recette.nom} » ajoutée au menu de la semaine.`); } }));
