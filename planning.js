@@ -32,14 +32,22 @@ function candidates(recettes, semaines, semaine, exclues, tempsMax, accepte) {
     && (!tempsMax || (duree(r) && duree(r) <= tempsMax)) && accepte(r));
 }
 
-export function tirer(recettes, semaines, semaine, nombre, { exclues = [], tempsMax = 0, accepte = () => true } = {}) {
+// Tire `nombre` recettes au hasard, dont d'abord jusqu'à `preferes` recettes qui satisfont `prefere`.
+export function tirer(recettes, semaines, semaine, nombre,
+  { exclues = [], tempsMax = 0, accepte = () => true, prefere = () => false, preferes = 0 } = {}) {
   const reste = candidates(recettes, semaines, semaine, exclues, tempsMax, accepte);
-  const choix = [];
-  while (choix.length < nombre && reste.length) {
-    choix.push(reste.splice(Math.floor(Math.random() * reste.length), 1)[0].id);
-  }
+  const favoris = reste.filter(prefere), autres = reste.filter(r => !prefere(r));
+  const choix = [], piocher = liste => choix.push(liste.splice(Math.floor(Math.random() * liste.length), 1)[0].id);
+  while (choix.length < Math.min(preferes, nombre) && favoris.length) piocher(favoris);
+  const tout = [...favoris, ...autres];
+  while (choix.length < nombre && tout.length) piocher(tout);
   return choix;
 }
+
+// Avis « aime » ou « naime », rangés par nom : HelloFresh publie parfois une recette sous plusieurs
+// identifiants, et l'avis vaut pour tous ses exemplaires.
+export const cleAvis = nom => (nom ?? "").trim().toLowerCase();
+export const avisDe = (avis, recette) => avis?.[cleAvis(recette?.nom)] ?? null;
 
 export function ingredients(recette, personnes) {
   const exact = recette.portions[personnes];

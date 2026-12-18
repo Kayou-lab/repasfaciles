@@ -83,6 +83,9 @@ select { max-width: 100%; text-overflow: ellipsis; }
 .etape { white-space: pre-line; margin: 8px 0 20px; }
 .photo { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 12px; margin-top: 12px; }
 .liste-frigo { flex-basis: 100%; }
+.avis { display: inline-flex; gap: 2px; } .avis button { min-width: 40px; padding: 0 8px; font-size: 1.1rem; filter: grayscale(1); opacity: .6; }
+.avis .avis-aime[aria-pressed=true] { background: var(--vert-pale); filter: none; opacity: 1; }
+.avis .avis-naime[aria-pressed=true] { background: var(--orange-pale); filter: none; opacity: 1; }
 .recette-actions > .rang { flex: 1 1 100%; min-width: 0; margin: 4px 0 0; } .recette-actions > .rang select { flex: 1 1 220px; min-width: 0; } .liste-frigo p { margin: 4px 0; font-size: .92rem; } .manque-texte { color: var(--orange); }
 
 /* État vide */
@@ -166,7 +169,7 @@ details.repli summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, reauthenticateWithPopup } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-import { NB_REPAS, MAX_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre, estCoche, tachesCourses, clesCocheesDansTasks } from "./planning.js";
+import { NB_REPAS, MAX_REPAS, lundi, decaler, tirer, duree, ingredients, courses, quantite, quantites, nomCourant, ingredientsConnus, recettesDuFrigo, etiquettes, aEtiquette, filtre, cleAvis, avisDe, estCoche, tachesCourses, clesCocheesDansTasks } from "./planning.js";
 import * as Tasks from "./tasks.js";
 
 // Cette configuration est publique par nature : l'accès est protégé par firestore.rules.
@@ -184,7 +187,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 
 const $ = id => document.getElementById(id);
 let uid = null, recettes = new Map(), semaines = {}, masques = {}, tempsMax = 0, perso = {}, actives = {}, semaine = lundi(new Date()), onglet = "planning", arrets = [];
-let frigo = { ingredients: [], nombre: 3 }, connus = null, noms = null, reglagesTasks = null;
+let frigo = { ingredients: [], nombre: 3 }, connus = null, noms = null, reglagesTasks = null, avis = {};
 const PERSONNES = [1, 2, 4, 6], TEMPS = [0, 20, 30, 40, 60];
 const charge = { recettes: false, semaines: false, reglages: false };
 const ouverts = new Set();
@@ -216,7 +219,7 @@ const ecrire = (donnees, options = {}) => setDoc(reference("semaines", semaine),
 onAuthStateChanged(auth, utilisateur => {
   arrets.forEach(arreter => arreter());
   arrets = []; recettes = new Map(); semaines = {}; masques = {}; tempsMax = 0; perso = {}; actives = {}; selection.clear();
-  frigo = { ingredients: [], nombre: 3 }; connus = noms = null; reglagesTasks = null;
+  frigo = { ingredients: [], nombre: 3 }; connus = noms = null; reglagesTasks = null; avis = {};
   for (const nom in charge) charge[nom] = false;
   uid = utilisateur?.uid ?? null;
   $("appli").hidden = true;
@@ -237,6 +240,7 @@ onAuthStateChanged(auth, utilisateur => {
     perso = docs.find(d => d.id === "etiquettes")?.data().liste ?? {};
     frigo = { ingredients: [], nombre: 3, ...docs.find(d => d.id === "frigo")?.data() };
     reglagesTasks = docs.find(d => d.id === "tasks")?.data() ?? null;
+    avis = docs.find(d => d.id === "avis")?.data().liste ?? {};
   });
   ecouter("semaines", docs => { semaines = Object.fromEntries(docs.map(d => [d.id, d.data()])); });
 });
@@ -255,7 +259,7 @@ function afficher() {
   const plan = semaines[semaine];
   $("planning").replaceChildren(...affPlanning(plan));
   $("courses").replaceChildren(...affCourses(plan));
-  $("gestion").replaceChildren(...affGestion());
+  $("gestion").replaceChildren(...affGestion(), ...affEcartees());
   if (onglet === "frigo") affFrigo(plan);
   affAjout(plan);
 }
@@ -293,9 +297,15 @@ $("ajout-form").onsubmit = evenement => {
   $("ajout-saisie").value = "";
   ajouterRepas(id);
 };
+// Règles communes des tirages : temps, étiquettes, recettes écartées ; `preferes` recettes aimées d'abord.
+function reglesTirage(exclues, preferes) {
+  const etiquettesOk = filtre(etiquettes(perso), actives);
+  return { exclues, tempsMax, preferes, accepte: r => etiquettesOk(r) && avisDe(avis, r) !== "naime", prefere: r => avisDe(avis, r) === "aime" };
+}
+const AIMEES_PAR_SEMAINE = 2;
+
 $("ajout-hasard").onclick = () => {
-  const [id] = tirer(recettes, semaines, semaine, 1,
-    { exclues: semaines[semaine]?.repas?.map(r => r.id) ?? [], tempsMax, accepte: filtre(etiquettes(perso), actives) });
+  const [id] = tirer(recettes, semaines, semaine, 1, reglesTirage(semaines[semaine]?.repas?.map(r => r.id) ?? [], 1));
   if (!id) return dire("Aucune autre recette disponible avec ces filtres et l'écart de 2 semaines.");
   ajouterRepas(id);
 };
@@ -312,7 +322,7 @@ function retirer(index) {
 function generer() {
   const plan = semaines[semaine];
   if (plan?.repas?.length && !confirm("Remplacer tout le planning et la liste de courses de cette semaine ?")) return;
-  const ids = tirer(recettes, semaines, semaine, NB_REPAS, { tempsMax, accepte: filtre(etiquettes(perso), actives) });
+  const ids = tirer(recettes, semaines, semaine, NB_REPAS, reglesTirage([], AIMEES_PAR_SEMAINE));
   if (!ids.length) return dire(recettes.size ? "Aucune recette disponible avec ces filtres et l'écart de 2 semaines." : "Ajoute d'abord des recettes ci-dessous.");
   dire(ids.length < NB_REPAS ? `Seulement ${ids.length} recette(s) disponible(s) avec ces filtres et l'écart de 2 semaines.` : "");
   ecrire({ repas: ids.map(id => ({ id, personnes: plan?.repas[0]?.personnes ?? 2 })), coches: {} });
@@ -321,9 +331,40 @@ function changer(index, modif) {
   ecrire({ repas: semaines[semaine].repas.map((r, i) => (index === null || i === index ? { ...r, ...modif } : r)) }, { merge: true });
 }
 function remplacer(index) {
-  const [id] = tirer(recettes, semaines, semaine, 1, { exclues: semaines[semaine].repas.map(r => r.id), tempsMax, accepte: filtre(etiquettes(perso), actives) });
+  const [id] = tirer(recettes, semaines, semaine, 1, reglesTirage(semaines[semaine].repas.map(r => r.id), 1));
   dire(id ? "" : "Aucune autre recette disponible avec ces filtres et l'écart de 2 semaines.");
   if (id) changer(index, { id });
+}
+
+// --- J'aime / Je n'aime pas ---
+// `apresNaime` : ce que propose le message après un 👎 (par exemple remplacer le repas).
+function voter(recette, valeur, apresNaime) {
+  setDoc(reference("reglages", "avis"), { liste: { [cleAvis(recette.nom)]: valeur } }, { merge: true }).catch(erreur);
+  if (valeur === "naime") dire(`« ${recette.nom} » ne sera plus proposée.`, apresNaime ?? { libelle: "Annuler", faire: () => voter(recette, null) });
+  else if (valeur === "aime") dire(`« ${recette.nom} » sera proposée en priorité.`);
+  else dire("");
+}
+
+function boutonsAvis(recette, apresNaime) {
+  if (!recette) return null;
+  const actuel = avisDe(avis, recette);
+  const bouton = (valeur, emoji, texte) => {
+    const b = el("button", { className: "discret avis-" + valeur, textContent: emoji, title: texte,
+      onclick: () => voter(recette, actuel === valeur ? null : valeur, apresNaime) });
+    b.setAttribute("aria-pressed", actuel === valeur);
+    b.setAttribute("aria-label", texte);
+    return b;
+  };
+  return el("span", { className: "avis" }, bouton("aime", "👍", "J'aime"), bouton("naime", "👎", "Je n'aime pas"));
+}
+
+// Recettes écartées par un 👎, à réautoriser une par une.
+function affEcartees() {
+  const ecartees = Object.entries(avis).filter(([, v]) => v === "naime").map(([cle]) => cle);
+  const nomDe = cle => [...recettes.values()].find(r => cleAvis(r.nom) === cle)?.nom ?? cle;
+  return repliable("ecartees", "👎 Recettes écartées", ecartees.map(nomDe).sort((a, b) => a.localeCompare(b, "fr")).map(nom =>
+    el("div", { className: "ligne" }, el("span", { textContent: nom }),
+      el("button", { textContent: "Réautoriser", onclick: () => voter({ nom }, null) }))));
 }
 
 function choixTemps() {
@@ -452,7 +493,11 @@ function affPlanning(plan) {
       return el("article", { className: "carte recette" }, enteteRecette(recette),
         el("div", { className: "recette-actions" },
           segments(PERSONNES, r.personnes, n => changer(i, { personnes: n }), n => `${n} pers.`),
-          el("span", {}, el("button", { className: "discret", textContent: "🔄 Autre recette", onclick: () => remplacer(i) }),
+          el("span", {}, boutonsAvis(recette, { libelle: "Remplacer ce repas", faire: () => {
+              const j = semaines[semaine]?.repas?.findIndex(x => x.id === r.id) ?? -1;
+              if (j >= 0) remplacer(j);
+            } }),
+            el("button", { className: "discret", textContent: "🔄 Autre recette", onclick: () => remplacer(i) }),
             el("button", { className: "discret", textContent: "🗑️ Retirer", onclick: () => retirer(i) }))),
         detailsRecette(r.id, recette, r.personnes));
     }),
@@ -634,7 +679,8 @@ function affFrigo(plan) {
     el("div", { className: "grand", textContent: emoji }), el("strong", { textContent: titre }), el("p", { className: "doux", textContent: texte })));
   if (!frigo.ingredients.length) return vide("🧊", "Qu'as-tu sous la main ?",
     "Ajoute quelques ingrédients : l'appli te propose les recettes qui en utilisent le plus.");
-  const trouvees = recettesDuFrigo(recettes, frigo.ingredients, frigo.nombre);
+  const permises = new Map([...recettes].filter(([, r]) => avisDe(avis, r) !== "naime"));
+  const trouvees = recettesDuFrigo(permises, frigo.ingredients, frigo.nombre);
   if (!trouvees.length) return vide("🤔", "Aucune recette trouvée", "Essaie un autre ingrédient, ou un nom plus simple (poulet plutôt que blanc de poulet).");
   const prevus = plan?.repas ?? [];
   $("frigo-resultats").replaceChildren(...trouvees.map(({ recette, presents, manquants }) => {
@@ -652,7 +698,7 @@ function affFrigo(plan) {
         onclick: () => { ajouterAuPlanning(recette.id, menu.value); dire(`« ${recette.nom} » ajoutée au menu de la semaine.`); } }));
     }
     return el("article", { className: "carte recette" }, enteteRecette(recette, puces),
-      el("div", { className: "recette-actions" }, liste, actions),
+      el("div", { className: "recette-actions" }, liste, actions, boutonsAvis(recette)),
       detailsRecette("frigo:" + recette.id, recette, prevus[0]?.personnes ?? 2));
   }));
 }
